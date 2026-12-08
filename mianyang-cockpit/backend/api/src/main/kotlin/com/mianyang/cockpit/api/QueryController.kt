@@ -9,6 +9,7 @@ import com.mianyang.cockpit.persistence.SessionSummary
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 
@@ -22,10 +23,16 @@ class QueryController(private val repo: RecordRepository) {
     fun sessions(@PathVariable project: String): List<SessionSummary> = repo.sessions(project)
 
     @GetMapping("/api/sessions/{sessionHash}/timeline")
-    fun timeline(@PathVariable sessionHash: String): SessionTimeline {
+    fun timeline(
+        @PathVariable sessionHash: String,
+        @RequestParam(required = false) since: String?,
+        @RequestParam(defaultValue = "false") all: Boolean,
+    ): SessionTimeline {
         val refs = repo.sessionRecords(sessionHash)
         if (refs.isEmpty()) throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such session")
-        return TimelineAssembler.assemble(refs)
+        // 默认停在全为最近活动日;?all=true 看全量;?since=YYYY-MM-DD 指定起点
+        val window = if (all) null else since ?: TimelineAssembler.lastActivityDate(refs)
+        return TimelineAssembler.assemble(refs, window)
     }
 
     /** 单条详情(含 wire 原文),时间线默认不载,点开才取。 */

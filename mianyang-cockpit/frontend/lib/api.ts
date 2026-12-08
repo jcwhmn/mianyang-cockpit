@@ -16,6 +16,7 @@ export type TimelineTurn = {
 };
 export type SessionTimeline = {
   sessionHash: string; project: string; startedAt: string; endedAt: string; turns: TimelineTurn[];
+  since: string | null; earlierTurns: number;
 };
 export type RecordDetail = {
   recordId: number; fileName: string; ts: string; seq: number; role: string; tier: string;
@@ -62,7 +63,14 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   projects: () => get<ProjectSummary[]>('/api/projects'),
   sessions: (project: string) => get<SessionSummary[]>(`/api/projects/${encodeURIComponent(project)}/sessions`),
-  timeline: (hash: string) => get<SessionTimeline>(`/api/sessions/${encodeURIComponent(hash)}/timeline`),
+  timeline: (hash: string, opts?: { since?: string; all?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (opts?.since) qs.set('since', opts.since);
+    if (opts?.all) qs.set('all', 'true');
+    return get<SessionTimeline>(
+      `/api/sessions/${encodeURIComponent(hash)}/timeline${qs.size ? `?${qs}` : ''}`,
+    );
+  },
   detail: (id: number) => get<RecordDetail>(`/api/records/${id}/detail`),
   search: (p: SearchParams) =>
     get<SearchResponse>(

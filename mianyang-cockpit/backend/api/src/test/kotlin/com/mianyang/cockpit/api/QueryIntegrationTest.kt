@@ -105,6 +105,25 @@ class QueryIntegrationTest {
     }
 
     @Test
+    fun `timeline window since filters turns and reports earlier count`() {
+        ingest.run()
+        val all = rest.getForObject("http://localhost:$port/api/sessions/a6a1a0c3/timeline?all=true", Map::class.java)!!
+        assertEquals(1, (all["turns"] as List<*>).size)
+        assertEquals(null, all["since"])
+        assertEquals(0, (all["earlierTurns"] as Number).toInt())
+
+        // fixture 全在 2026-12-08(UTC,Z 时区按本机日算仍是 12-08)
+        val same = rest.getForObject("http://localhost:$port/api/sessions/a6a1a0c3/timeline?since=2026-12-08", Map::class.java)!!
+        assertEquals(1, (same["turns"] as List<*>).size)
+        assertEquals("2026-12-08", same["since"])
+        assertEquals(0, (same["earlierTurns"] as Number).toInt())
+
+        val later = rest.getForObject("http://localhost:$port/api/sessions/a6a1a0c3/timeline?since=2026-12-09", Map::class.java)!!
+        assertEquals(0, (later["turns"] as List<*>).size)
+        assertEquals(1, (later["earlierTurns"] as Number).toInt())
+    }
+
+    @Test
     fun `detail returns full body incl wire payload`() {
         ingest.run()
         val tl = rest.getForObject("http://localhost:$port/api/sessions/a6a1a0c3/timeline", Map::class.java)!!

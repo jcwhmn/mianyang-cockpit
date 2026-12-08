@@ -13,6 +13,18 @@ export function weekday(iso: string): string {
   return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(iso).getDay()];
 }
 
+/** 日期(YYYY-MM-DD)加减天数;时间线的「更早一天 / 从今天」都按本地日算。 */
+export function shiftDay(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
+
+/** 本地今天的 YYYY-MM-DD。 */
+export function todayYmd(): string {
+  return ymd(new Date().toISOString());
+}
+
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
