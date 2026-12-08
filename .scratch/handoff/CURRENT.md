@@ -23,7 +23,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - `persistence/FtsSearchIndex.kt`(≥3 字符走 FTS 短语,<3 字符退化 LIKE 并**按关键词裁 ≤240 字片段**)、`LabelRepository.kt`、`StatsRepository.kt`、`RecordRepository`(labels 批量取 + exists)。
 - `api/SearchController.kt`(session→turn 分组)、`LabelController.kt`(CRUD/挂摘/标整轮)、`StatsController.kt`;`QueryController` 的详情带 labels。
 - **W6(MIANYANG-8,PR #6)**:
-  - 布局:`64px | 1fr | 3fr` = 时:分 | 我/agent+model | 正文 + `＋label`/`展开细节`;展开的 detail `grid-column: 2 / -1` **独立成行**(左侧竖线),不再挤正文列。
+  - 布局(用户两轮反馈后定稿):收起 = `64px | 1fr | 140px` = 时:分 | 我/agent+model+正文(只放消息本身) | 操作列(`展开细节`/label/`＋label`);展开 = 4 列,detail 与正文**并排**(右列,顶部平齐),不堆在消息下方。
   - 时间线窗口:`/api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true`,默认 since = 会话最近活动日(本机时区,不空页);响应带 `since`/`earlierTurns`;前端顶部 今天/昨天/日期/全部 + 首尾「↑ 再往前看(从 X 起)」。
 - 前端:`app/search`(GET 表单过滤侧栏 + `<mark>` 切段渲染)、`app/stats`(表 + cost 占比条)、`app/labels`(CRUD)、`components/Nav.tsx`、`TimelineRow`(每条打标菜单、每轮「标整轮」)、`lib/snippet.ts`。
 - 测试:后端 domain 18 + api 23;前端 vitest 9 + Playwright 1。全绿。
