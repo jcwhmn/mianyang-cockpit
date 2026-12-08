@@ -28,7 +28,7 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 ## 下一步(用户已定的方向)
 
 0. **已完成(2026-12-08)**:仓 `jcwhmn/mianyang-cockpit`(公开);yangzhou 独立项目 `MIANYANG`,MIANYANG-1(需求与架构细化,挂 Release「原型 v0.1」,milestone「准备工作完成」门禁);两轮 grill 需求定型;**五份文档全部定稿,里程碑已达成**。路线拍板:严肃实现,无抛弃式原型;测试 = 后端 Kotest/MockK unit + integration,前端 vitest + Playwright(沿 chess/yangzhou)。
-1. **下一步:W0–W5 切片立项**(设计文档 §7 的表细化成 yangzhou 票,挂 sprint + Release 0.1),然后开工 W0(仓骨架)。
+1. **下一步:W1(MIANYANG-3,解析器+摄取管线,In Progress 待开)**。W0 已完成(2026-12-08,commit 28d2d8b):后端 gradle 三模块(domain/persistence/api,Spring Boot 4.0.0/Kotlin 2.3.0/JDK25)+ Flyway V1(records/labels/record_labels)+ /api/health(integration test 用临时 sqlite 库;真实 DB 实测 `records:0` 绿);前端 Next.js 15/MUI 壳(端口 3100,build 绿)。已踩坑记档:spring-data-jdbc 无 sqlite 方言 → PersistenceConfig 借 `JdbcPostgresDialect.INSTANCE`(恰合 pg 迁移);Boot 4 的 TestRestTemplate 移位,用 RestTemplate + @LocalServerPort;test 任务须 useJUnitPlatform()。
 
 ## 工作约定(全局 AGENTS.md 之外本项目特有)
 
