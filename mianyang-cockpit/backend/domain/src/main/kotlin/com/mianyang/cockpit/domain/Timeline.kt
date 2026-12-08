@@ -1,0 +1,88 @@
+package com.mianyang.cockpit.domain
+
+/** 带库内 id 的记录(时间线/详情都要 id 供前端回取)。 */
+data class RecordRef(val id: Long, val record: ParsedRecord)
+
+data class TimelineMessage(
+    val recordId: Long,
+    val ts: String,
+    val role: String,
+    val body: String,
+    val chars: Long?,
+    val hasDetail: Boolean,
+)
+
+data class TurnSummary(val tools: Int, val cost: Double, val models: List<String>)
+
+data class TimelineTurn(
+    val turnFile: String,
+    val startedAt: String,
+    val summary: TurnSummary,
+    val messages: List<TimelineMessage>,
+)
+
+data class SessionTimeline(
+    val sessionHash: String,
+    val project: String,
+    val startedAt: String,
+    val endedAt: String,
+    val turns: List<TimelineTurn>,
+)
+
+/**
+ * 记录行 → 时间线(设计文档 §3):中列只 in/out overview,detail 懒加载,turn 是分组单位。
+ * 纯函数,零依赖(ADR-005)。
+ */
+object TimelineAssembler {
+    fun assemble(refs: List<RecordRef>): SessionTimeline {
+        val ordered = refs.sortedBy { it.record.seq }
+        val overview = ordered.filter { it.record.role == "in" || it.record.role == "out" }
+        val detailTurns = ordered.filter { it.record.tier == "detail" || it.record.role in DETAIL_ROLES }
+            .map { keyOf(it.record) }.toSet()
+
+        val turns = overview
+            .filter { it.record.tier == "overview" }
+            .groupBy { keyOf(it.record) }
+            .entries
+            .sortedBy { (_, msgs) -> msgs.first().record.seq }
+            .map { (turnFile, msgs) ->
+                val inTurn = ordered.filter { keyOf(it.record) == turnFile }
+                TimelineTurn(
+                    turnFile = turnFile,
+                    startedAt = msgs.first().record.ts,
+                    summary = TurnSummary(
+                        tools = inTurn.count { it.record.role == "tool" },
+                        cost = inTurn.sumOf { it.record.cost ?: 0.0 },
+                        models = inTurn.filter { it.record.role == "out" }.mapNotNull { it.record.model }.distinct(),
+                    ),
+                    messages = msgs.map {
+                        TimelineMessage(
+                            recordId = it.id,
+                            ts = it.record.ts,
+                            role = it.record.role,
+                            body = it.record.body,
+                            chars = it.record.chars,
+                            hasDetail = turnFile in detailTurns,
+                        )
+                    },
+                )
+            }
+
+        return SessionTimeline(
+            sessionHash = ordered.firstOrNull()?.record?.sessionHash ?: "",
+            project = ordered.firstOrNull()?.record?.project ?: "",
+            startedAt = ordered.firstOrNull()?.record?.ts ?: "",
+            endedAt = ordered.lastOrNull()?.record?.ts ?: "",
+            turns = turns,
+        )
+    }
+
+    private val DETAIL_ROLES = setOf("tool", "sys", "wire")
+
+    /**
+     * 分组键(去 .md 后缀,与 frontmatter 的 turn 口径一致)。
+     * in = 自身(每条用户消息开新一轮;真实数据里 in 的 turn 可能指向更早的 in),其余 = turn 字段。
+     */
+    private fun keyOf(r: ParsedRecord): String =
+        (if (r.role == "in") r.fileName else r.turn ?: r.fileName).removeSuffix(".md")
+}
