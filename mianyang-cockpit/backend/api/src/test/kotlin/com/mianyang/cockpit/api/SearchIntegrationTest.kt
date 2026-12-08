@@ -100,8 +100,11 @@ class SearchIntegrationTest {
     fun `two character chinese falls back to LIKE`() {
         val h = hits(search("q=分支"))
         assertTrue(h.isNotEmpty())
-        // 短查询片段是原文,无高亮标记
-        assertTrue((h.first()["snippet"] as String).contains("分支"))
+        // 短查询片段是原文摘录,无高亮标记,且被裁短(不能把整段工具输出塞进响应)
+        val snippet = h.first()["snippet"] as String
+        assertTrue(snippet.contains("分支"))
+        assertTrue(snippet.length <= 300)
+        assertTrue(!snippet.contains("<mark>"))
     }
 
     @Test

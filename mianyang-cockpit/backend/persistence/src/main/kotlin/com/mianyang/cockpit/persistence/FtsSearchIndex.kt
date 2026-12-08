@@ -44,12 +44,13 @@ class FtsSearchIndex(private val jdbc: JdbcTemplate) : SearchIndex {
         val snippetExpr = if (fts) {
             "snippet(records_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet"
         } else {
-            "r.body AS snippet"
+            "r.body AS snippet" // LIKE 回退:原文里没有标记,下面按关键词裁一段
         }
         val hits = jdbc.query(
             "SELECT r.id, r.ts, r.role, r.session_hash, r.project, r.turn, r.file_name, r.tool_name, r.is_error, " +
                 "$snippetExpr $source ORDER BY r.ts DESC, r.id DESC LIMIT $limit",
             { rs, _ ->
+                val raw = rs.getString("snippet") ?: ""
                 SearchHit(
                     recordId = rs.getLong("id"),
                     ts = rs.getString("ts"),
@@ -61,13 +62,23 @@ class FtsSearchIndex(private val jdbc: JdbcTemplate) : SearchIndex {
                     ),
                     toolName = rs.getString("tool_name"),
                     isError = rs.getInt("is_error").takeUnless { rs.wasNull() }?.let { it != 0 },
-                    snippet = rs.getString("snippet") ?: "",
+                    snippet = if (fts) raw else excerpt(raw, needle),
+                    labels = emptyList(),
                 )
             },
             *args.toTypedArray(),
         )
         val labels = RecordRepository.labelsFor(jdbc, hits.map { it.recordId })
         return SearchResults(q.q, total, hits.map { it.copy(labels = labels[it.recordId].orEmpty()) })
+    }
+
+    /** LIKE 回退命中:取关键词前后各一小段,避免把整段工具输出塞进响应。 */
+    private fun excerpt(body: String, needle: String, pad: Int = 120): String {
+        val at = body.indexOf(needle, ignoreCase = true)
+        if (at < 0) return body.take(pad * 2) + if (body.length > pad * 2) "…" else ""
+        val start = (at - pad).coerceAtLeast(0)
+        val end = (at + needle.length + pad).coerceAtMost(body.length)
+        return (if (start > 0) "…" else "") + body.substring(start, end) + if (end < body.length) "…" else ""
     }
 
     /** FTS5 查询串:整句当短语,引号内 `"` 需翻倍;不解释 AND/OR/NEAR。 */
