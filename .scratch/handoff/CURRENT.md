@@ -26,7 +26,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
   - 布局(用户四轮反馈后定稿,**按表格理解**):三列固定列宽 `120px | 1.3fr | 1.3fr`(主题与细节等宽),展开**不重排**。
     第一列 = 时:分 + `展开细节` + label 芯片 + `＋label`;第二列 = 主题(我/agent + model + 正文,不混控件);第三列 = 细节(展开后的 chips + 原文,顶部与主题平齐)。
     第二/三列之间是列边界分割线(每行第三列 `borderLeft` + `alignSelf: stretch`,收起时也是同宽空列,分割线位置恒定)。
-    第三列高度随行拉伸(内部 `height:100%`,pre `flex:1 1 auto; minHeight:96`)——至少与主题平齐,细节内容多时由它决定整行高度。
+    第三列高度随行拉伸(内部 `height:100%`,pre `flex:1 1 auto; minHeight:96`)**且 pre 无 maxHeight/竖向滚动条**——至少与主题平齐;细节短则 pre 撑满该行,细节长则由它决定整行高度(实测每个展开行 pre 底边 = 第三列底边 ≥ 第二列底边)。
   - 时间线窗口:`/api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true`,默认 since = 会话最近活动日(本机时区,不空页);响应带 `since`/`earlierTurns`;前端顶部 今天/昨天/日期/全部 + 首尾「↑ 再往前看(从 X 起)」。
 - 前端:`app/search`(GET 表单过滤侧栏 + `<mark>` 切段渲染)、`app/stats`(表 + cost 占比条)、`app/labels`(CRUD)、`components/Nav.tsx`、`TimelineRow`(每条打标菜单、每轮「标整轮」)、`lib/snippet.ts`。
 - 测试:后端 domain 18 + api 23;前端 vitest 9 + Playwright 1。全绿。
