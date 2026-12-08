@@ -1,4 +1,4 @@
-# mianyang handoff · 2026-12-09(W4/W5 已完工)
+# mianyang handoff · 2026-12-09(W4/W5/W6 已完工)
 
 ## 项目一句话
 
@@ -12,7 +12,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 账本现状
 
-- MIANYANG-1…7 全 **Done**;Release「原型 v0.1」仍 open(刻意)。
+- MIANYANG-1…8 全 **Done**(7 = W5,8 = W6 时间线可用性);Release「原型 v0.1」仍 open(刻意)。
 - **Sprint 1 未激活**(`groups/{gid}/actions/start`);激活与否 = 排期决定,归用户。
 - 里程碑「准备工作完成」「原型可用(时间线可看)」= completed。是否立「搜索/统计完全体」新里程碑 = 待用户拍板。
 
@@ -22,6 +22,9 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - `domain/SearchIndex.kt`(接口 + SearchQuery/SearchHit/SearchResults,ADR-004 的 pg 迁移点)、`domain/Timeline.kt`(turnKey 公开、RecordRef/TimelineMessage 带 labels)。
 - `persistence/FtsSearchIndex.kt`(≥3 字符走 FTS 短语,<3 字符退化 LIKE 并**按关键词裁 ≤240 字片段**)、`LabelRepository.kt`、`StatsRepository.kt`、`RecordRepository`(labels 批量取 + exists)。
 - `api/SearchController.kt`(session→turn 分组)、`LabelController.kt`(CRUD/挂摘/标整轮)、`StatsController.kt`;`QueryController` 的详情带 labels。
+- **W6(MIANYANG-8,PR #6)**:
+  - 布局:`64px | 1fr | 3fr` = 时:分 | 我/agent+model | 正文 + `＋label`/`展开细节`;展开的 detail `grid-column: 2 / -1` **独立成行**(左侧竖线),不再挤正文列。
+  - 时间线窗口:`/api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true`,默认 since = 会话最近活动日(本机时区,不空页);响应带 `since`/`earlierTurns`;前端顶部 今天/昨天/日期/全部 + 首尾「↑ 再往前看(从 X 起)」。
 - 前端:`app/search`(GET 表单过滤侧栏 + `<mark>` 切段渲染)、`app/stats`(表 + cost 占比条)、`app/labels`(CRUD)、`components/Nav.tsx`、`TimelineRow`(每条打标菜单、每轮「标整轮」)、`lib/snippet.ts`。
 - 测试:后端 domain 18 + api 23;前端 vitest 9 + Playwright 1。全绿。
 
@@ -44,9 +47,9 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步(等用户)
 
-1. 用户指明的下一批要求(他说"全部完工后再提")。
-2. 待拍板:是否立新里程碑 / 激活 Sprint 1 / 关闭 Release 原型 v0.1。
-3. backlog 候选:搜索分页(现 limit 200 无 offset)、label 颜色/合并(需求文档明确不做)、SSE 自动刷新、e2e 覆盖搜索/统计页。
+1. 用户第二批要求:已交付第 1 条(细节独立行)与第 2 条(起始时间/向前翻页);他说"先这两条",后续还有。
+2. 待拍板:是否立新里程碑 / 激活 Sprint 1(该 sprint 仍 planned,MIANYANG-8 已挂上)/ 关闭 Release 原型 v0.1。
+3. backlog 候选:搜索分页(现 limit 200 无 offset)、时间线按轮分页(现按日期窗口,单日超大会话仍会一次全渲染)、SSE 自动刷新、e2e 覆盖搜索/统计页。
 
 ## 工作约定(全局 AGENTS.md 之外)
 
