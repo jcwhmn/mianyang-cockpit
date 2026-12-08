@@ -7,6 +7,9 @@ import type { LabelRow, RecordDetail, TimelineMessage, TimelineTurn } from '@/li
 import { api } from '@/lib/api';
 import { hhmm } from '@/lib/time';
 
+/** 表格三列:时间+操作 | 主题(消息本身) | 细节。列宽固定,展开不改变排版。 */
+const GRID = '120px minmax(0, 1.6fr) minmax(0, 1fr)';
+
 /** label 菜单:取全量 label,点击即挂/摘(写操作后 router.refresh())。 */
 function LabelMenu({
   label, recordId, turn, sessionHash, applied,
@@ -40,7 +43,7 @@ function LabelMenu({
 
   return (
     <>
-      <Chip size="small" variant="outlined" label={label} onClick={open} sx={{ cursor: 'pointer' }} />
+      <Chip size="small" variant="outlined" label={label} onClick={open} sx={{ cursor: 'pointer', maxWidth: '100%' }} />
       <Menu anchorEl={anchor} open={anchor != null} onClose={() => setAnchor(null)}>
         {all.map((l) => (
           <MenuItem key={l.id} onClick={() => pick(l)} selected={applied.includes(l.name)}>
@@ -53,7 +56,7 @@ function LabelMenu({
   );
 }
 
-/** 每条消息:左 hh:mm | 中 正文 | 展开 → 右 detail(懒加载)。 */
+/** 每条消息:第一列 时:分 + 展开/label | 第二列 主题 | 第三列 细节(懒加载)。 */
 export function TimelineRow({ msg }: { msg: TimelineMessage }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<RecordDetail | null>(null);
@@ -74,22 +77,28 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
   };
 
   return (
-    <Box
-      sx={{
-        display: 'grid',
-        // 收起:时:分 | 消息 | 操作;展开:消息与细节并排各占一半(顶部对齐),别丢最右操作列
-        gridTemplateColumns: open ? '64px minmax(0, 1fr) minmax(0, 1.2fr) 140px' : '64px minmax(0, 1fr) 140px',
-        columnGap: 2,
-        rowGap: 1,
-        py: 1,
-        alignItems: 'start',
-      }}
-    >
-      <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', pt: 0.5 }}>
-        {hhmm(msg.ts)}
-      </Typography>
+    <Box sx={{ display: 'grid', gridTemplateColumns: GRID, columnGap: 2, py: 1, alignItems: 'start' }}>
+      <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+        <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+          {hhmm(msg.ts)}
+        </Typography>
+        {msg.hasDetail && (
+          <Typography
+            component="span"
+            variant="caption"
+            sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+            onClick={toggle}
+          >
+            {open ? '收起细节 ↑' : '展开细节 ↓'}
+          </Typography>
+        )}
+        {msg.labels.map((l) => (
+          <Chip key={l} size="small" color="secondary" variant="outlined" label={l} sx={{ maxWidth: '100%' }} />
+        ))}
+        <LabelMenu label="＋ label" recordId={msg.recordId} applied={msg.labels} />
+      </Stack>
 
-      <Box>
+      <Box sx={{ minWidth: 0 }}>
         <Chip
           size="small"
           label={msg.role === 'in' ? '我' : 'agent'}
@@ -113,70 +122,57 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
         </Typography>
       </Box>
 
-      {/* 细节与消息并排(右侧一列),顶部平齐,不压正文 */}
-      {open && (
-        <Box sx={{ borderLeft: 3, borderColor: 'divider', pl: 2, py: 0.5, minWidth: 0 }}>
-          {error && (
-            <Typography variant="caption" color="error">
-              加载失败:{error}
-            </Typography>
-          )}
-          {!detail && !error && <CircularProgress size={16} />}
-          {detail && (
-            <Stack spacing={0.5}>
-              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-                <Chip size="small" label={`${detail.role}/${detail.tier}`} />
-                {detail.toolName && <Chip size="small" label={detail.toolName} />}
-                {detail.error && <Chip size="small" color="error" label="error" />}
-                {detail.tokensIn != null && <Chip size="small" label={`in ${detail.tokensIn}`} />}
-                {detail.tokensOut != null && <Chip size="small" label={`out ${detail.tokensOut}`} />}
-                {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
-                {detail.chars != null && <Chip size="small" label={`${detail.chars} 字`} />}
+      {/* 第三列 = 细节;列边界就是表格分割线,收起时也是空的同宽列 */}
+      <Box
+        sx={{
+          borderLeft: 1, borderColor: 'divider', pl: 2, minWidth: 0,
+          alignSelf: 'stretch',
+        }}
+      >
+        {open && (
+          <>
+            {error && (
+              <Typography variant="caption" color="error">
+                加载失败:{error}
+              </Typography>
+            )}
+            {!detail && !error && <CircularProgress size={16} />}
+            {detail && (
+              <Stack spacing={0.5}>
+                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+                  <Chip size="small" label={`${detail.role}/${detail.tier}`} />
+                  {detail.toolName && <Chip size="small" label={detail.toolName} />}
+                  {detail.error && <Chip size="small" color="error" label="error" />}
+                  {detail.tokensIn != null && <Chip size="small" label={`in ${detail.tokensIn}`} />}
+                  {detail.tokensOut != null && <Chip size="small" label={`out ${detail.tokensOut}`} />}
+                  {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
+                  {detail.chars != null && <Chip size="small" label={`${detail.chars} 字`} />}
+                </Stack>
+                <Box
+                  component="pre"
+                  sx={{
+                    m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
+                    fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                    maxHeight: 480, overflowY: 'auto',
+                  }}
+                >
+                  {detail.body}
+                </Box>
+                {detail.extraJson && (
+                  <Typography variant="caption" color="text.secondary">
+                    额外字段:{detail.extraJson}
+                  </Typography>
+                )}
               </Stack>
-              <Box
-                component="pre"
-                sx={{
-                  m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
-                  fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                  maxHeight: 480, overflowY: 'auto',
-                }}
-              >
-                {detail.body}
-              </Box>
-              {detail.extraJson && (
-                <Typography variant="caption" color="text.secondary">
-                  额外字段:{detail.extraJson}
-                </Typography>
-              )}
-            </Stack>
-          )}
-        </Box>
-      )}
-      {/* 第三列只放操作/标注,不混正文 */}
-      <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-        {msg.hasDetail && (
-          <Typography
-            component="span"
-            variant="caption"
-            sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
-            onClick={toggle}
-          >
-            {open ? '收起细节 ↑' : '展开细节 ↓'}
-          </Typography>
+            )}
+          </>
         )}
-        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-          {msg.labels.map((l) => (
-            <Chip key={l} size="small" color="secondary" variant="outlined" label={l} />
-          ))}
-          <LabelMenu label="＋ label" recordId={msg.recordId} applied={msg.labels} />
-        </Box>
-      </Stack>
-
+      </Box>
     </Box>
   );
 }
 
-/** 每轮摘要行:工具数 / 费用 / 模型 + 标整轮。 */
+/** 每轮摘要行:第一列「标整轮」,第二列摘要文本;与消息同列宽。 */
 export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; sessionHash: string }) {
   const router = useRouter();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -193,12 +189,17 @@ export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; session
   };
 
   return (
-    <Stack direction="row" spacing={1} sx={{ pl: '64px', alignItems: 'center', flexWrap: 'wrap' }}>
-      <Typography variant="caption" color="text.secondary">
-        {turn.summary.tools} 次工具 · ${turn.summary.cost.toFixed(6)} · {turn.summary.models.join(' → ') || '无模型'}
-      </Typography>
-      <Button size="small" onClick={open} sx={{ minWidth: 0, py: 0, fontSize: 12 }}>标整轮</Button>
-      {result && <Typography variant="caption" color="text.secondary">{result}</Typography>}
+    <Box sx={{ display: 'grid', gridTemplateColumns: GRID, columnGap: 2, py: 0.5, alignItems: 'start' }}>
+      <Box>
+        <Button size="small" onClick={open} sx={{ minWidth: 0, px: 0.5, py: 0, fontSize: 12 }}>标整轮</Button>
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="caption" color="text.secondary">
+          {turn.summary.tools} 次工具 · ${turn.summary.cost.toFixed(6)} · {turn.summary.models.join(' → ') || '无模型'}
+          {result ? ` · ${result}` : ''}
+        </Typography>
+      </Box>
+      <Box />
       <Menu anchorEl={anchor} open={anchor != null} onClose={() => setAnchor(null)}>
         {all.map((l) => (
           <MenuItem
@@ -219,7 +220,7 @@ export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; session
         ))}
         {all.length === 0 && <MenuItem disabled>先去 label 页创建</MenuItem>}
       </Menu>
-    </Stack>
+    </Box>
   );
 }
 
