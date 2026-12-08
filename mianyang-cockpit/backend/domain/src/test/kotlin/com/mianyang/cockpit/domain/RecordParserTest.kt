@@ -88,14 +88,14 @@ class RecordParserTest {
 
     @Test
     fun `rejects missing seq`() {
-        val text = fixture("20261208050000-0007-a6a1a0c3-out.md").replace("seq: 7\n", "")
+        val text = fixture("20261208050000-0007-a6a1a0c3-out.md").replace("\r\n", "\n").replace("seq: 17\n", "")
         val r = RecordParser.parse("20261208050000-0007-a6a1a0c3-out.md", text) as ParseResult.Rejected
         assertEquals("legacy-v1-or-missing-seq", r.reason)
     }
 
     @Test
     fun `rejects bad role`() {
-        val text = fixture("20261208043232-0016-a6a1a0c3-in.md").replace("role: \"in\"", "role: \"bogus\"")
+        val text = fixture("20261208043232-0016-a6a1a0c3-in.md").replace("\r\n", "\n").replace("role: \"in\"", "role: \"bogus\"")
         val r = RecordParser.parse("20261208043232-0016-a6a1a0c3-in.md", text) as ParseResult.Rejected
         assertEquals("bad-role:bogus", r.reason)
     }

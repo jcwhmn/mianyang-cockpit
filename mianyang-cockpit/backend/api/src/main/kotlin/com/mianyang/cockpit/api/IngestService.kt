@@ -13,7 +13,6 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -31,11 +30,6 @@ class IngestService(
     val processedDir: Path = Path.of(recordDir, ".processed")
 
     data class Report(val ingested: Int, val skipped: Int, val rejected: List<String>, val purged: Int)
-
-    @Scheduled(fixedDelayString = "\${mianyang.ingest.interval-ms:5000}")
-    fun scheduled() {
-        runCatching { run() }.onFailure { log.warn("ingest round failed", it) }
-    }
 
     fun run(): Report {
         Files.createDirectories(processedDir)

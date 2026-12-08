@@ -20,6 +20,8 @@ class HealthIntegrationTest {
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
+            // 兜底:即使有人删了 test yml,也绝不指向生产记录目录(曾被定时任务搬走生产 md)
+            registry.add("mianyang.record-dir") { Files.createTempDirectory("health-empty").toString() }
         }
     }
 
@@ -31,5 +33,17 @@ class HealthIntegrationTest {
         val body = RestTemplate().getForEntity("http://localhost:$port/api/health", Map::class.java).body!!
         assertEquals("ok", body["status"])
         assertTrue((body["records"] as Number).toLong() >= 0)
+    }
+}
+
+/** 回归守卫:测试上下文里定时摄取必须关着(曾有测试把生产目录 md 搬进临时库)。 */
+@SpringBootTest
+class SchedulerDisabledInTests {
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var scheduler: IngestScheduler
+
+    @Test
+    fun `scheduled ingest is off under test config`() {
+        kotlin.test.assertFalse(scheduler.enabled)
     }
 }

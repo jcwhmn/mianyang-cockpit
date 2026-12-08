@@ -1,8 +1,28 @@
 package com.mianyang.cockpit.persistence
 
 import com.mianyang.cockpit.domain.ParsedRecord
+import com.mianyang.cockpit.domain.RecordRef
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Repository
+
+/** 项目/会话聚合行(SQL 全 ANSI 可迁移:不用 SUM(bool)、group_concat)。 */
+data class ProjectSummary(
+    val project: String,
+    val sessions: Long,
+    val records: Long,
+    val lastTs: String?,
+    val cost: Double,
+)
+
+data class SessionSummary(
+    val sessionHash: String,
+    val startedAt: String,
+    val endedAt: String,
+    val turns: Long,
+    val cost: Double,
+    val models: List<String>,
+)
 
 /** records 表读写。SQL 全 ANSI(ADR-001),不用方言函数。 */
 @Repository
@@ -28,7 +48,105 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
 
     fun count(): Long = jdbc.queryForObject("SELECT count(*) FROM records", Long::class.java)!!
 
-    /** 按文件名取一行(测试与 W2 查询共用)。 */
+    /** 按文件名取一行(测试与查询共用)。 */
     fun findByFileName(fileName: String): Map<String, Any?> =
         jdbc.queryForMap("SELECT * FROM records WHERE file_name = ?", fileName)
+
+    fun findById(id: Long): RecordRef? =
+        jdbc.query("SELECT * FROM records WHERE id = ?", rowMapper, id).firstOrNull()
+
+    fun projects(): List<ProjectSummary> =
+        jdbc.query(
+            """
+            SELECT project,
+                   COUNT(DISTINCT session_hash) AS sessions,
+                   COUNT(*) AS records,
+                   MAX(ts) AS last_ts,
+                   COALESCE(SUM(cost), 0) AS cost
+            FROM records GROUP BY project ORDER BY last_ts DESC
+            """.trimIndent(),
+        ) { rs, _ ->
+            ProjectSummary(
+                project = rs.getString("project"),
+                sessions = rs.getLong("sessions"),
+                records = rs.getLong("records"),
+                lastTs = rs.getString("last_ts"),
+                cost = rs.getDouble("cost"),
+            )
+        }
+
+    fun sessions(project: String): List<SessionSummary> {
+        val models = modelsBySession(project)
+        return jdbc.query(
+            """
+            SELECT session_hash, MIN(ts) AS started_at, MAX(ts) AS ended_at,
+                   SUM(CASE WHEN role = 'out' THEN 1 ELSE 0 END) AS turns,
+                   COALESCE(SUM(cost), 0) AS cost
+            FROM records WHERE project = ?
+            GROUP BY session_hash ORDER BY started_at DESC
+            """.trimIndent(),
+            { rs, _ ->
+                val hash = rs.getString("session_hash")
+                SessionSummary(
+                    sessionHash = hash,
+                    startedAt = rs.getString("started_at"),
+                    endedAt = rs.getString("ended_at"),
+                    turns = rs.getLong("turns"),
+                    cost = rs.getDouble("cost"),
+                    models = models[hash].orEmpty(),
+                )
+            },
+            project,
+        )
+    }
+
+    /** 会话内 model 出现顺序(独立查询,绕开 group_concat/string_agg 方言差异)。 */
+    private fun modelsBySession(project: String): Map<String, List<String>> =
+        jdbc.query(
+            """
+            SELECT session_hash, model, MIN(seq) AS first_seq FROM records
+            WHERE project = ? AND role = 'out' AND model IS NOT NULL
+            GROUP BY session_hash, model ORDER BY session_hash, first_seq
+            """.trimIndent(),
+            { rs, _ -> Triple(rs.getString("session_hash"), rs.getString("model"), rs.getLong("first_seq")) },
+            project,
+        ).groupBy({ it.first }, { it.second })
+
+    fun sessionRecords(sessionHash: String): List<RecordRef> =
+        jdbc.query("SELECT * FROM records WHERE session_hash = ? ORDER BY seq", rowMapper, sessionHash)
+
+    private val rowMapper = RowMapper { rs, _ ->
+        RecordRef(
+            id = rs.getLong("id"),
+            record = ParsedRecord(
+                fileName = rs.getString("file_name"),
+                sessionHash = rs.getString("session_hash"),
+                project = rs.getString("project"),
+                cwd = rs.getString("cwd"),
+                ts = rs.getString("ts"),
+                seq = rs.getLong("seq"),
+                role = rs.getString("role"),
+                tier = rs.getString("tier"),
+                parent = rs.getString("parent"),
+                turn = rs.getString("turn"),
+                source = rs.getString("source"),
+                provider = rs.getString("provider"),
+                model = rs.getString("model"),
+                stopReason = rs.getString("stop_reason"),
+                tokensIn = rs.getLong("tokens_in").takeUnless { rs.wasNull() },
+                tokensOut = rs.getLong("tokens_out").takeUnless { rs.wasNull() },
+                tokensJson = rs.getString("tokens_json"),
+                cost = rs.getDouble("cost").takeUnless { rs.wasNull() },
+                thinkingLevel = rs.getString("thinking_level"),
+                toolName = rs.getString("tool_name"),
+                toolCallId = rs.getString("tool_call_id"),
+                isError = rs.getInt("is_error").takeUnless { rs.wasNull() }?.let { it != 0 },
+                images = rs.getLong("images").takeUnless { rs.wasNull() },
+                chars = rs.getLong("chars").takeUnless { rs.wasNull() },
+                contentHash = rs.getString("content_hash"),
+                extraJson = rs.getString("extra_json"),
+                body = rs.getString("body"),
+            ),
+        )
+    }
 }
