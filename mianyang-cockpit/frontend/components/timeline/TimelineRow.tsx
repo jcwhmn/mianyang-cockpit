@@ -153,7 +153,7 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
                   sx={{
                     m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
                     fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                    maxHeight: 480, overflowY: 'auto', flex: '1 1 auto', minHeight: 96,
+                    flex: '1 1 auto', minHeight: 96,
                   }}
                 >
                   {detail.body}
