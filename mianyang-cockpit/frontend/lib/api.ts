@@ -7,7 +7,7 @@ export type SessionSummary = {
 };
 export type TimelineMessage = {
   recordId: number; ts: string; role: 'in' | 'out' | string; body: string; chars: number | null;
-  model: string | null; modelChanged: boolean; hasDetail: boolean;
+  model: string | null; modelChanged: boolean; hasDetail: boolean; labels: string[];
 };
 export type TimelineTurn = {
   turnFile: string; startedAt: string;
@@ -19,9 +19,27 @@ export type SessionTimeline = {
 };
 export type RecordDetail = {
   recordId: number; fileName: string; ts: string; seq: number; role: string; tier: string;
-  model: string | null; provider: string | null; toolName: string | null; isError: boolean | null;
+  model: string | null; provider: string | null; toolName: string | null; error: boolean | null;
   tokensIn: number | null; tokensOut: number | null; cost: number | null;
-  thinkingLevel: string | null; chars: number | null; extraJson: string | null; body: string;
+  thinkingLevel: string | null; chars: number | null; extraJson: string | null; body: string; labels: string[];
+};
+export type SearchHit = {
+  recordId: number; ts: string; role: string; toolName: string | null; error: boolean | null;
+  snippet: string; labels: string[];
+};
+export type SearchTurn = { turnKey: string; hits: SearchHit[] };
+export type SearchSession = { sessionHash: string; project: string; turns: SearchTurn[] };
+export type SearchResponse = { query: string; total: number; sessions: SearchSession[] };
+export type LabelRow = { id: number; name: string; createdAt: string; records: number };
+export type StatsDay = {
+  day: string; project: string; cost: number; tokens: number; turns: number; toolCalls: number; errRate: number;
+};
+export type StatsModel = { project: string; model: string; cost: number; tokens: number; turns: number };
+export type StatsResponse = { from: string | null; to: string | null; days: StatsDay[]; models: StatsModel[] };
+
+export type SearchParams = {
+  q: string; project?: string; role?: string; isError?: string; label?: string;
+  from?: string; to?: string;
 };
 
 async function get<T>(path: string): Promise<T> {
@@ -30,9 +48,45 @@ async function get<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    cache: 'no-store',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${path}`);
+  return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
 export const api = {
   projects: () => get<ProjectSummary[]>('/api/projects'),
   sessions: (project: string) => get<SessionSummary[]>(`/api/projects/${encodeURIComponent(project)}/sessions`),
   timeline: (hash: string) => get<SessionTimeline>(`/api/sessions/${encodeURIComponent(hash)}/timeline`),
   detail: (id: number) => get<RecordDetail>(`/api/records/${id}/detail`),
+  search: (p: SearchParams) =>
+    get<SearchResponse>(
+      '/api/search?' +
+        new URLSearchParams(
+          Object.entries(p).filter(([, v]) => v !== undefined && v !== '') as [string, string][],
+        ).toString(),
+    ),
+  labels: () => get<LabelRow[]>('/api/labels'),
+  createLabel: (name: string) => send<LabelRow>('POST', '/api/labels', { name }),
+  renameLabel: (id: number, name: string) => send<LabelRow>('PUT', `/api/labels/${id}`, { name }),
+  deleteLabel: (id: number) => send<void>('DELETE', `/api/labels/${id}`),
+  attachLabel: (recordId: number, labelId: number) => send<void>('PUT', `/api/records/${recordId}/labels/${labelId}`),
+  detachLabel: (recordId: number, labelId: number) =>
+    send<void>('DELETE', `/api/records/${recordId}/labels/${labelId}`),
+  attachTurnLabel: (sessionHash: string, turnKey: string, labelId: number) =>
+    send<{ affected: number }>(
+      'POST',
+      `/api/sessions/${encodeURIComponent(sessionHash)}/turns/${encodeURIComponent(turnKey)}/labels/${labelId}`,
+    ),
+  stats: (from?: string, to?: string) => {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return get<StatsResponse>(`/api/stats${qs.size ? `?${qs}` : ''}`);
+  },
 };

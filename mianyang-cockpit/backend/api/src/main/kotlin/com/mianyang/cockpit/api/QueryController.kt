@@ -45,7 +45,7 @@ class QueryController(private val repo: RecordRepository) {
             model = r.model,
             provider = r.provider,
             toolName = r.toolName,
-            isError = r.isError,
+            error = r.isError,
             tokensIn = r.tokensIn,
             tokensOut = r.tokensOut,
             cost = r.cost,
@@ -53,6 +53,7 @@ class QueryController(private val repo: RecordRepository) {
             chars = r.chars,
             extraJson = r.extraJson,
             body = r.body,
+            labels = ref.labels,
         )
     }
 }
@@ -68,7 +69,7 @@ data class RecordDetail(
     val model: String?,
     val provider: String?,
     val toolName: String?,
-    val isError: Boolean?,
+    val error: Boolean?, // JSON 里叫 error:Jackson 会把 isError 序列化成 error,直接按实际形状命名
     val tokensIn: Long?,
     val tokensOut: Long?,
     val cost: Double?,
@@ -76,4 +77,5 @@ data class RecordDetail(
     val chars: Long?,
     val extraJson: String?,
     val body: String,
+    val labels: List<String> = emptyList(),
 )

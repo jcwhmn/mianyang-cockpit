@@ -119,6 +119,9 @@ class QueryIntegrationTest {
         assertEquals("overview", detail["tier"])
         assertTrue((detail["body"] as String).isNotEmpty())
         assertTrue((detail["fileName"] as String).endsWith("-in.md"))
+        // Jackson 会把 Kotlin 的 isError 序列化成 error,前端按 error 读;这条守着契约形状
+        assertTrue(detail.containsKey("error"))
+        assertTrue(!detail.containsKey("isError"))
     }
 
     @Test
