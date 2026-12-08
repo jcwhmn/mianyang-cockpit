@@ -2,18 +2,18 @@
 
 ## 项目一句话
 
-mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,v0.4,可用);第 2 步 **mianyang-cockpit**(web 驾驶舱)——**W0–W6 全部合入 main**,时间线/搜索/label/统计可用;时间线布局按用户三轮反馈定稿为「三列表格」。
+mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,v0.4,可用);第 2 步 **mianyang-cockpit**(web 驾驶舱)——**W0–W6 + 第三列三视图全部合入 main**,时间线/搜索/label/统计可用;时间线布局按用户多轮反馈定稿为「三列表格 + 第三列视图开关」。
 
 ## 权威文档(先读,不要靠本 handoff 转述)
 
 - `D:/obsidian/projects/mianyang/` —— PRD、`cockpit-需求文档.md`、`cockpit-架构文档.md`、`cockpit-ADR.md`、`cockpit-开发流程.md`、`cockpit-设计文档.md`(§3 API 形状、§5 组件树、§7 切片表;时间线布局/搜索/label/stats 已按实测同步)。
 - `D:/code/mianyang/recorder/README.md`、`D:/code/mianyang/mianyang-cockpit/README.md`(运行/测试矩阵/API 清单,**别在这里重抄**)。
-- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#11 已 squash 合入 main。
+- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#12 已 squash 合入 main。
 
 ## 账本现状
 
 - MIANYANG-1…8 全 **Done**。8 = W6 时间线可用性(细节列 + 起始时间/向前翻页),含 4 次布局返工的 PR #6/#7/#8/#9/#10/#11。
-- 待建票:第三列视图(增量/请求/工具链 + `?view=` 开关),代码已完成,等票号与 PR。
+- 待建票:第三列视图(增量/请求/工具链 + `?view=` 开关)**已完成并合入(PR #12 / `b8cd142`)**;yangzhou 里没建这条票(建票归人)—拍板是否补建与补挂迭代。
 - Release「原型 v0.1」**仍 open**(用户 2026-12-09 明确:先不要结束 release)。
 - **Sprint 1 仍是 planned(未激活)**——这是他看到"看板空了"的直接原因;激活与否属排期决定,未动。
 - 待拍板:是否立「搜索/统计完全体」里程碑 / 激活 Sprint 1 / 关闭 Release。
@@ -64,7 +64,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步
 
-1. 第三列视图(A/B/C + 开关)已实现并实测(后端 `:domain:test`/`:api:test` 全绿,前端 build/unit/e2e 绿,真实数据在浏览器量过布局);**未提交/未开 PR**,票号未建。
+1. **本项目告一段落(用户 2026-12-09 明确)**。第三列三视图/刷新/列宽 1:2/占满整页已上 main(PR #12)。无在飞分支、无未提交改动。
 2. 待拍板:Release 关闭 / 新里程碑 / Sprint 1 激活。
 3. backlog:搜索分页(现 limit 200 无 offset)、时间线**按轮**分页(现按日期窗口,单日超大会话会一次渲染全部)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
 
