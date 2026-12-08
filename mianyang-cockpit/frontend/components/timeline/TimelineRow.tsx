@@ -7,8 +7,8 @@ import type { LabelRow, RecordDetail, TimelineMessage, TimelineTurn, ViewMode } 
 import { api, API_BASE } from '@/lib/api';
 import { hhmm } from '@/lib/time';
 
-/** 表格三列:时间+操作 | 主题(消息本身) | 细节。列宽固定,展开不改变排版。 */
-const GRID = '120px minmax(0, 1.3fr) minmax(0, 1.3fr)';
+/** 表格三列:时间+操作 | 主题(消息本身) | 细节(第二列:第三列 = 1:2)。列宽固定,展开不改变排版。 */
+const GRID = '120px minmax(0, 1fr) minmax(0, 2fr)';
 
 /** label 菜单:取全量 label,点击即挂/摘(写操作后 router.refresh())。 */
 function LabelMenu({

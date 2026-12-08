@@ -3,6 +3,7 @@ import { Alert, Box, Container, Divider, Paper, Stack, Typography } from '@mui/m
 import { api, type SessionTimeline, type ViewMode } from '@/lib/api';
 import { rowsWithDateHeaders, shiftDay, todayYmd, weekday, ymd } from '@/lib/time';
 import { RestartDivider, TimelineRow, TurnSummary } from '@/components/timeline/TimelineRow';
+import { ReloadButton } from '@/components/ReloadButton';
 
 export const dynamic = 'force-dynamic';
 
@@ -85,6 +86,8 @@ export default async function TimelinePage({
           <Box component="button" type="submit" sx={{ fontSize: 12, cursor: 'pointer' }}>定位</Box>
         </Box>
         <Link href={href({ all: true })} style={{ fontSize: 13 }}>全部</Link>
+        {/* 刷新 = 整页 reload(展开会收起;滚动位置由浏览器恢复);不重启进程。普通 <a> 会被客户端路由接管成软导航,所以用 ReloadButton */}
+        <ReloadButton />
         <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>第三列:</Typography>
         {VIEWS.map(({ v, label }) => (
           <Link
