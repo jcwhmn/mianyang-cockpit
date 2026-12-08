@@ -116,6 +116,13 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
             project,
         ).groupBy({ it.first }, { it.second })
 
+    /** 一轮的全部记录(轮 key 命中 turn 字段或自身文件名):第三列视图用,只取该轮。 */
+    fun turnRecords(sessionHash: String, turnKey: String): List<RecordRef> =
+        jdbc.query(
+            "SELECT * FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) ORDER BY seq",
+            rowMapper, sessionHash, turnKey, "$turnKey.md",
+        )
+
     fun sessionRecords(sessionHash: String): List<RecordRef> {
         val refs = jdbc.query("SELECT * FROM records WHERE session_hash = ? ORDER BY seq", rowMapper, sessionHash)
         val labels = labelsFor(jdbc, refs.map { it.id })

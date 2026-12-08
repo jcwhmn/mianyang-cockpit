@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Box, Button, Chip, CircularProgress, Menu, MenuItem, Stack, Typography } from '@mui/material';
-import type { LabelRow, RecordDetail, TimelineMessage, TimelineTurn } from '@/lib/api';
-import { api } from '@/lib/api';
+import { Box, Button, Chip, CircularProgress, Link, Menu, MenuItem, Stack, Typography } from '@mui/material';
+import type { LabelRow, RecordDetail, TimelineMessage, TimelineTurn, ViewMode } from '@/lib/api';
+import { api, API_BASE } from '@/lib/api';
 import { hhmm } from '@/lib/time';
 
 /** 表格三列:时间+操作 | 主题(消息本身) | 细节。列宽固定,展开不改变排版。 */
@@ -56,25 +56,29 @@ function LabelMenu({
   );
 }
 
-/** 每条消息:第一列 时:分 + 展开/label | 第二列 主题 | 第三列 细节(懒加载)。 */
-export function TimelineRow({ msg }: { msg: TimelineMessage }) {
+/** 每条消息:第一列 时:分 + 展开/label | 第二列 主题 | 第三列 细节(懒加载,视图由页面开关决定)。 */
+export function TimelineRow({ msg, view }: { msg: TimelineMessage; view: ViewMode }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<RecordDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const model = msg.role === 'out' ? msg.model : null;
   const switched = msg.modelChanged;
 
-  const toggle = async () => {
-    const next = !open;
-    setOpen(next);
-    if (next && !detail && msg.hasDetail) {
-      try {
-        setDetail(await api.detail(msg.recordId));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }
-  };
+  useEffect(() => {
+    if (!open || !msg.hasDetail) return;
+    let live = true;
+    setDetail(null);
+    setError(null);
+    api
+      .detail(msg.recordId, view)
+      .then((d) => live && setDetail(d))
+      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, [open, view, msg.recordId, msg.hasDetail]);
+
+  const toggle = () => setOpen(!open);
 
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: GRID, columnGap: 2, py: 1, alignItems: 'start' }}>
@@ -156,8 +160,18 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
                     flex: '1 1 auto', minHeight: 96,
                   }}
                 >
-                  {detail.body}
+                  {detail.viewBody}
                 </Box>
+                {detail.view === 'request' && detail.wireRecordId != null && (
+                  <Link
+                    href={`${API_BASE}/api/records/${detail.wireRecordId}/raw`}
+                    target="_blank"
+                    rel="noreferrer"
+                    variant="caption"
+                  >
+                    打开原文 ↗
+                  </Link>
+                )}
                 {detail.extraJson && (
                   <Typography variant="caption" color="text.secondary">
                     额外字段:{detail.extraJson}

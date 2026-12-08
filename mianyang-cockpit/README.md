@@ -18,7 +18,8 @@ cd mianyang-cockpit/backend
 
 - 入口点:**http://localhost:8090/api/health**(存活+记录数)
 - API(全部只读,除 label 写操作):
-  - `GET /api/projects` / `GET /api/projects/{project}/sessions` / `GET /api/records/{id}/detail`
+  - `GET /api/projects` / `GET /api/projects/{project}/sessions` / `GET /api/records/{id}/detail?view=increment|request|tools` —— detail 多带 `view`/`viewBody`/`wireRecordId`,第三列三种视图(缺省 increment = 这次调用新增的对话;request = payload 原文前 4000 字;tools = 该轮全部底层记录)
+  - `GET /api/records/{id}/raw` —— 正文原文,`text/plain`(wire 单条可达 2.5MB,超 512KB 已被 recorder 截断)
   - `GET /api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true` —— 默认停在会话最近活动日(不空页),`since` 指定窗口起点,`all=true` 看全量;响应带 `since` 与 `earlierTurns`(窗口之前还有几轮,前端「↑ 再往前看」用)
   - `GET /api/search?q=&project=&role=&isError=&label=&from=&to=&limit=` —— 结果按 session→turn 分组,`snippet` 用 `<mark>` 包裹命中
   - `GET /api/labels` · `POST /api/labels {name}` · `PUT /api/labels/{id} {name}` · `DELETE /api/labels/{id}`
@@ -45,7 +46,7 @@ npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数�
 - 入口点:
   - **http://localhost:3100** —— 项目列表
   - **/p/{project}** —— 会话列表(会话之间有 `pi 重启` 分隔线)
-  - **/p/{project}/s/{sessionHash}** —— 三列时间线(表格语义,列宽固定 `120px | 1.3fr | 1.3fr`:时间+展开/label | 主题(我/agent+model+正文) | 细节(与主题并排、顶部平齐、高度随行拉伸,列边界有分割线));展开的 detail 在第三列(顶部与主题平齐);日期只在换天处显示一次;每条可打/摘 label,每轮有「标整轮」;顶部有起始时间(今天/昨天/日期/全部)+「↑ 再往前看」
+  - **/p/{project}/s/{sessionHash}** —— 三列时间线(表格语义,列宽固定 `120px | 1.3fr | 1.3fr`:时间+展开/label | 主题(我/agent+model+正文) | 细节(与主题并排、顶部平齐、高度随行拉伸,列边界有分割线));展开的 detail 在第三列(顶部与主题平齐);日期只在换天处显示一次;每条可打/摘 label,每轮有「标整轮」;顶部有起始时间(今天/昨天/日期/全部)+「↑ 再往前看」+ 第三列视图开关(增量/请求/工具链,缺省增量,`?view=` 记住)
   - **/search** —— 全文搜索 + 过滤侧栏(项目/role/成败/label/日期)
   - **/stats** —— 日×项目统计 + 模型分布
   - **/labels** —— label 增删改(改名按 id 级联到已有标注)

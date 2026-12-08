@@ -13,6 +13,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 ## 账本现状
 
 - MIANYANG-1…8 全 **Done**。8 = W6 时间线可用性(细节列 + 起始时间/向前翻页),含 4 次布局返工的 PR #6/#7/#8/#9/#10/#11。
+- 待建票:第三列视图(增量/请求/工具链 + `?view=` 开关),代码已完成,等票号与 PR。
 - Release「原型 v0.1」**仍 open**(用户 2026-12-09 明确:先不要结束 release)。
 - **Sprint 1 仍是 planned(未激活)**——这是他看到"看板空了"的直接原因;激活与否属排期决定,未动。
 - 待拍板:是否立「搜索/统计完全体」里程碑 / 激活 Sprint 1 / 关闭 Release。
@@ -30,10 +31,21 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - 第二/三列之间是**列边界分割线**(第三列 `borderLeft` + `alignSelf: stretch`,收起时也是同宽空列,位置恒定)。
 - 第三列高度随行拉伸:`display:flex` 列、内部 `height:100%`、`pre` `flex: 1 1 auto; minHeight: 96`,**无 maxHeight/竖向滚动条**;实测每行 `pre 底边 = 第三列底边 ≥ 第二列底边`。
 - 代码在 `mianyang-cockpit/frontend/components/timeline/TimelineRow.tsx`(`GRID` 常量 + `TimelineRow`/`TurnSummary`/`RestartDivider`)。
+- **第三列视图开关**(2026-12-09 新增,页面级、`?view=` 记住、缺省 `increment`):
+
+| view | 内容 |
+|---|---|
+| `increment`(默认) | 这一行那次模型调用**新增**进对话的记录(上一次 assistant 输出 + 工具结果),每条正文 ≤2000 字、整块 ≤24000 字 |
+| `request` | 发给模型的 payload 原文,前 4000 字 + 「打开原文 ↗」→ `GET /api/records/{id}/raw`(text/plain) |
+| `tools` | 该轮全部底层记录(sys/out-detail/每个 tool)按 (ts,seq) 排;wire 只留标题行 |
+
+- 行↔调用配对(`DetailView.pickWire`):in 行取该轮第一条 wire,其余取自己之前最后一条(`ts,seq` 序)。
+- 投影是纯函数 `domain/.../DetailView.kt`,API 在 `QueryController.detail?view=`(响应多 `view`/`viewBody`/`wireRecordId`)+ `/raw`。
 
 ## 口径/坑(会再踩的)
 
 - **JSON 错误标志叫 `error`**:Jackson 把 Kotlin `isError` 序列化成 `error`;DTO 已按实际形状命名(查询参数仍叫 `isError`)。
+- **wire = 发出去的请求 payload,不含模型回复**(回复是 `out` 记录);`messages` 是累积历史,单条最大 524KB(原始 2.5MB,recorder `MAX_WIRE=512KB` 截断,尾部是 `[truncated N chars]`,**JSON 不完整**)。所以视图层不解析 wire JSON,只做原文/记录投影。
 - **搜索**:FTS5 trigram(≥3 字符),两字词退化 LIKE 且片段按关键词裁 ≤240 字;wire 不入索引(V2 触发器维护)。详见 ADR-004 与 README。
 - **label 改名走 `PUT /api/labels/{id}`**(不用 PATCH:默认 RestTemplate 的 JDK 客户端不支持 PATCH);改名按 id 自动级联。`标整轮` 会覆盖该轮 wire/tool/sys 记录。
 - **时间线窗口**:`/api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true`,默认 `since` = 会话最近活动日(本机时区);响应带 `since`/`earlierTurns`,前端首尾「↑ 再往前看」。
@@ -50,7 +62,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步
 
-1. 用户仍在逐点调时间线 UX(最近一轮:第三列加宽 + 取消内部滚动条,PR #10/#11 已完成);等他继续提。
+1. 第三列视图(A/B/C + 开关)已实现并实测(后端 `:domain:test`/`:api:test` 全绿,前端 build/unit/e2e 绿,真实数据在浏览器量过布局);**未提交/未开 PR**,票号未建。
 2. 待拍板:Release 关闭 / 新里程碑 / Sprint 1 激活。
 3. backlog:搜索分页(现 limit 200 无 offset)、时间线**按轮**分页(现按日期窗口,单日超大会话会一次渲染全部)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
 

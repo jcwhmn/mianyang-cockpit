@@ -144,6 +144,35 @@ class QueryIntegrationTest {
     }
 
     @Test
+    fun `third column views render increment by default, request shows the payload, tools lists the turn`() {
+        ingest.run()
+        val id = jdbc.queryForObject(
+            "SELECT id FROM records WHERE role = 'out' AND tier = 'overview'",
+            Long::class.java,
+        )!!
+        val inc = get("/api/records/$id/detail")
+        assertEquals("increment", inc["view"])
+        assertTrue("Switched to branch" in (inc["viewBody"] as String)) // 这次调用新增的工具结果
+        assertTrue("messages" !in (inc["viewBody"] as String)) // 不是 wire 原文
+
+        val req = get("/api/records/$id/detail?view=request")
+        assertTrue("\"model\": \"glm-5.3-flash\"" in (req["viewBody"] as String))
+        assertNotNull(req["wireRecordId"])
+
+        val tools = get("/api/records/$id/detail?view=tools")["viewBody"] as String
+        assertTrue("── tool · bash" in tools)
+        assertTrue("── wire" in tools)
+        assertTrue("Switched to branch" in tools)
+        assertTrue("messages" !in tools) // wire 只留标题,原文不进「工具链」
+
+        val raw = rest.getForObject("http://localhost:$port/api/records/${req["wireRecordId"]}/raw", String::class.java)!!
+        assertTrue("messages" in raw)
+    }
+
+    private fun get(path: String): Map<String, Any?> =
+        rest.getForObject("http://localhost:$port$path", Map::class.java)!!.mapKeys { it.key as String }
+
+    @Test
     fun `unknown session is 404`() {
         ingest.run()
         val code = runCatching {
