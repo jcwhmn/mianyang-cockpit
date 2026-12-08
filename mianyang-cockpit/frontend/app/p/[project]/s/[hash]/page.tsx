@@ -68,7 +68,7 @@ export default async function TimelinePage({
   const older = earliest ? shiftDay(earliest, -1) : null;
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
+    <Container maxWidth={false} sx={{ py: 4 }}>
       <Typography variant="overline" color="text.secondary">
         <Link href={`/p/${project}`} style={{ color: 'inherit' }}>← {project} 会话</Link>
       </Typography>

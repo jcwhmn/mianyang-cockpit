@@ -28,6 +28,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 | 2 | 主题:我/agent + model + 正文(不混任何控件) |
 | 3 | 细节:chips(`role/tier`、tokens、cost、字数)+ 原文;顶部与主题平齐 |
 
+- 会话页 `Container maxWidth={false}`（占满整页，列宽跟屏宽涨）;其他页仍 1200。1264 屏上只多 32px，1920 屏第二/三列约 562/1125。
 - 第二/三列之间是**列边界分割线**(第三列 `borderLeft` + `alignSelf: stretch`,收起时也是同宽空列,位置恒定)。
 - 顶部控件(左→右):起始时间(今天/昨天/日期/定位/全部)· **刷新**(整页 `location.reload()`,展开会收起、滚动位置由浏览器恢复;不能用普通 `<a>`,同页不同查询参数会被客户端路由接管成软导航)· 第三列视图开关(增量/请求/工具链,`?view=`,缺省增量)。
 - 第三列高度随行拉伸:`display:flex` 列、内部 `height:100%`、`pre` `flex: 1 1 auto; minHeight: 96`,**无 maxHeight/竖向滚动条**;实测每行 `pre 底边 = 第三列底边 ≥ 第二列底边`。
