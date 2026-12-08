@@ -8,7 +8,7 @@ import { api } from '@/lib/api';
 import { hhmm } from '@/lib/time';
 
 /** 表格三列:时间+操作 | 主题(消息本身) | 细节。列宽固定,展开不改变排版。 */
-const GRID = '120px minmax(0, 1.6fr) minmax(0, 1fr)';
+const GRID = '120px minmax(0, 1.3fr) minmax(0, 1.3fr)';
 
 /** label 菜单:取全量 label,点击即挂/摘(写操作后 router.refresh())。 */
 function LabelMenu({
@@ -126,7 +126,7 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
       <Box
         sx={{
           borderLeft: 1, borderColor: 'divider', pl: 2, minWidth: 0,
-          alignSelf: 'stretch',
+          alignSelf: 'stretch', display: 'flex', flexDirection: 'column',
         }}
       >
         {open && (
@@ -138,7 +138,7 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
             )}
             {!detail && !error && <CircularProgress size={16} />}
             {detail && (
-              <Stack spacing={0.5}>
+              <Stack spacing={0.5} sx={{ height: '100%' }}>
                 <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
                   <Chip size="small" label={`${detail.role}/${detail.tier}`} />
                   {detail.toolName && <Chip size="small" label={detail.toolName} />}
@@ -153,7 +153,7 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
                   sx={{
                     m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
                     fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                    maxHeight: 480, overflowY: 'auto',
+                    maxHeight: 480, overflowY: 'auto', flex: '1 1 auto', minHeight: 96,
                   }}
                 >
                   {detail.body}
