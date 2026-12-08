@@ -7,3 +7,5 @@ target/
 *.db-journal
 __pycache__/
 .env
+.gradle/
+build/

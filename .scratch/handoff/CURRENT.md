@@ -6,7 +6,7 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 
 ## 权威文档(先读,不要靠本 handoff 的转述)
 
-- `D:/obsidian/projects/mianyang/PRD-记录与监控.md` —— **契约与规格的单一真相**:目录/key 布局(§1.2)、单文件形状(§1.3)、事件映射(§2)、web app 架构(§3)、两步走切片(§5)、风险(§6)、待拍板清单(§7)。**改任何格式前先读它并同步更新它。**
+- `D:/obsidian/projects/mianyang/` —— **文档全在这**:PRD(记录器契约)+ `cockpit-需求文档.md` v1.0、`cockpit-架构文档.md`、`cockpit-ADR.md`、`cockpit-开发流程.md`、`cockpit-设计文档.md`(W0–W5 切片表在 §7)。改任何格式前先读并同步。
 - `D:/obsidian/projects/mianyang/愿景.md` / `需求梳理.md` —— 需求源头。
 - `D:/code/mianyang/recorder/README.md` —— 记录器的装卸、配置、产物、已知局限。
 
@@ -27,9 +27,8 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 
 ## 下一步(用户已定的方向)
 
-1. **用户要亲自看产物给意见**(PRD §5 第 1 步的 4 个问题):两层分法对不对、字段够不够、文件碎度忍不忍、要不要现在加 skills/extensions/item 字段。等他反馈,别抢跑。
-2. 反馈后:**W0 web app 骨架**。架构已定(PRD §3.1):Spring Boot 4 + Kotlin 多模块(`api`/`domain`/`persistence`)后端 + Next.js 15/React 19/MUI 前端 + sqlite(`org.xerial:sqlite-jdbc`,手写 SQL 不用 JPA),DB 放 `D:/data/mianyang/mianyang.db`,后端是唯一写者(WatchService 摄取),前端只读 API。切片 W0–W5 见 PRD §5。
-3. 当前 `D:/code/mianyang` **还不是 git 仓**(只有 recorder 子目录)——开工 web app 前应先 `git init` 并把 recorder 提交进去。
+0. **已完成(2026-12-08)**:仓 `jcwhmn/mianyang-cockpit`(公开);yangzhou 独立项目 `MIANYANG`,MIANYANG-1(需求与架构细化,挂 Release「原型 v0.1」,milestone「准备工作完成」门禁);两轮 grill 需求定型;**五份文档全部定稿,里程碑已达成**。路线拍板:严肃实现,无抛弃式原型;测试 = 后端 Kotest/MockK unit + integration,前端 vitest + Playwright(沿 chess/yangzhou)。
+1. **下一步:W0–W5 切片立项**(设计文档 §7 的表细化成 yangzhou 票,挂 sprint + Release 0.1),然后开工 W0(仓骨架)。
 
 ## 工作约定(全局 AGENTS.md 之外本项目特有)
 

@@ -1,0 +1,15 @@
+server:
+  port: 8090
+
+spring:
+  datasource:
+    url: jdbc:sqlite:D:/data/mianyang/mianyang.db
+    driver-class-name: org.sqlite.JDBC
+  flyway:
+    enabled: true
+  jackson:
+    time-zone: UTC
+
+logging:
+  level:
+    com.mianyang: INFO
