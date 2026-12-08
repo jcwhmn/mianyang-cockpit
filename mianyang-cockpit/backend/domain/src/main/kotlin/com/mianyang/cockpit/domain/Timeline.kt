@@ -1,5 +1,8 @@
 package com.mianyang.cockpit.domain
 
+import java.time.Instant
+import java.time.ZoneId
+
 /** 带库内 id 的记录(时间线/详情都要 id 供前端回取);labels 是 record 级用户标注。 */
 data class RecordRef(val id: Long, val record: ParsedRecord, val labels: List<String> = emptyList())
 
@@ -30,14 +33,18 @@ data class SessionTimeline(
     val startedAt: String,
     val endedAt: String,
     val turns: List<TimelineTurn>,
+    /** 当前窗口起点(本地日期 YYYY-MM-DD);null = 显示全部。 */
+    val since: String? = null,
+    /** 窗口之前的轮数(前端「向上翻」用)。 */
+    val earlierTurns: Int = 0,
 )
 
 /**
  * 记录行 → 时间线(设计文档 §3):中列只 in/out overview,detail 懒加载,turn 是分组单位。
- * 纯函数,零依赖(ADR-005)。
+ * 纯函数,零依赖(ADR-005)。since = 只显示该本地日期起的轮,之前的只给计数。
  */
 object TimelineAssembler {
-    fun assemble(refs: List<RecordRef>): SessionTimeline {
+    fun assemble(refs: List<RecordRef>, since: String? = null): SessionTimeline {
         val ordered = refs.sortedBy { it.record.seq }
         val overview = ordered.filter { it.record.role == "in" || it.record.role == "out" }
         val detailTurns = ordered.filter { it.record.tier == "detail" || it.record.role in DETAIL_ROLES }
@@ -84,14 +91,29 @@ object TimelineAssembler {
                 )
             }
 
+        val (earlierTurns, shownTurns) =
+            if (since == null) emptyList<TimelineTurn>() to turns
+            else turns.partition { localDate(it.startedAt) < since }
+
         return SessionTimeline(
             sessionHash = ordered.firstOrNull()?.record?.sessionHash ?: "",
             project = ordered.firstOrNull()?.record?.project ?: "",
             startedAt = ordered.firstOrNull()?.record?.ts ?: "",
             endedAt = ordered.lastOrNull()?.record?.ts ?: "",
-            turns = turns,
+            turns = shownTurns,
+            since = since,
+            earlierTurns = earlierTurns.size,
         )
     }
+
+    /** 会话最近活动日(本地日期);时间线默认停在这里,不空页。 */
+    fun lastActivityDate(refs: List<RecordRef>): String? =
+        refs.maxByOrNull { it.record.ts }?.let { localDate(it.record.ts) }
+
+    /** ts(ISO UTC)→ 本机时区的 YYYY-MM-DD;解析失败退回字面前 10 位。 */
+    private fun localDate(ts: String): String =
+        runCatching { Instant.parse(ts).atZone(ZoneId.systemDefault()).toLocalDate().toString() }
+            .getOrElse { ts.take(10) }
 
     private val DETAIL_ROLES = setOf("tool", "sys", "wire")
 

@@ -1,66 +1,64 @@
-# mianyang handoff · 2026-12-09
+# mianyang handoff · 2026-12-09(W4/W5 已完工)
 
 ## 项目一句话
 
-mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,v0.4,已完成可用);第 2 步 **mianyang-cockpit**(web 驾驶舱)——W0–W3 已合入 main,时间线已可浏览,剩 W4 搜索 / W5 label+统计。
+mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,v0.4,可用);第 2 步 **mianyang-cockpit**(web 驾驶舱)——**W0–W5 全部合入 main**,时间线/搜索/label/统计都可用。Release「原型 v0.1」**尚未关闭**(用户 2026-12-09 拍板:等他的下一批要求)。
 
 ## 权威文档(先读,不要靠本 handoff 转述)
 
-- `D:/obsidian/projects/mianyang/` —— 文档全在这:PRD(记录器契约)+ `cockpit-需求文档.md`(v1.0 已定稿)、`cockpit-架构文档.md`、`cockpit-ADR.md`(6 条,含 pg 可迁移约束)、`cockpit-开发流程.md`、`cockpit-设计文档.md`(§7 = W0–W5 切片表)。**改契约前先读并同步。**
-- `D:/code/mianyang/recorder/README.md` —— 记录器装卸/配置/产物/局限。
-- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1/#2/#3 已合 squash。
-- 项目跟踪:yangzhou 独立项目 `MIANYANG`(与 YPJ 平级)。
+- `D:/obsidian/projects/mianyang/`:PRD、`cockpit-需求文档.md`、`cockpit-架构文档.md`、`cockpit-ADR.md`、`cockpit-开发流程.md`、`cockpit-设计文档.md`(§7 切片表、§3 API 形状已按实测同步)。
+- `D:/code/mianyang/recorder/README.md`、`D:/code/mianyang/mianyang-cockpit/README.md`(运行/测试矩阵/API 清单)。
+- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#5 已 squash 合入。
 
-## yangzhou 账本现状(2026-12-09)
+## 账本现状
 
-- 里程碑「准备工作完成」= **completed**(五份文档定稿)
-- 里程碑「原型可用(时间线可看)」= **completed**(gate W0–W3,4/4)
-- MIANYANG-1…5 全 Done;MIANYANG-6 = W4 搜索、MIANYANG-7 = W5 label+统计,均 To Do,已挂 Release「原型 v0.1」与 Sprint 1(sprint 尚未激活:需要时用 `groups/{gid}/actions/start`)。
+- MIANYANG-1…7 全 **Done**;Release「原型 v0.1」仍 open(刻意)。
+- **Sprint 1 未激活**(`groups/{gid}/actions/start`);激活与否 = 排期决定,归用户。
+- 里程碑「准备工作完成」「原型可用(时间线可看)」= completed。是否立「搜索/统计完全体」新里程碑 = 待用户拍板。
 
-## 代码现状
+## 代码现状(本日新增/改动)
 
-- 后端 `mianyang-cockpit/backend`:gradle 三模块 `domain`(纯 Kotlin)/`persistence`(data-jdbc+Flyway)/`api`(Boot 4.2)。
-  - `domain/RecordParser`(md 解析,Rejected 策略)、`domain/Timeline`(RecordRef/TimelineMessage/TimelineAssembler)
-  - `persistence/RecordRepository`(全 ANSI SQL)
-  - `api/IngestService` + `IngestScheduler`、`QueryController`(4 端点)、`HealthController`、`WebConfig`(CORS 3100)、`PersistenceConfig`(sqlite 方言借用 pg)
-- 前端 `mianyang-cockpit/frontend`:Next 16 App Router + MUI 9;`app/page.tsx`(项目)、`app/p/[project]/page.tsx`(会话+重启线)、`app/p/[project]/s/[hash]/page.tsx`(三列时间线)、`components/timeline/TimelineRow.tsx`、`lib/api.ts`、`lib/time.ts`。
-- 测试:`domain` 18 + `api` 10(Kotest 风格 kotlin.test + Spring Boot Test)、前端 vitest 7 + Playwright 1。全绿。
-- 运行说明与测试矩阵见 `mianyang-cockpit/README.md`(含 e2e 前置条件)。
+- **V2__fts.sql**:FTS5 `tokenize='trigram'`,external-content 指向 `records`,AFTER INSERT/DELETE/UPDATE 触发器同事务维护(delete 触发器带 `WHEN old.role <> 'wire'`),存量一次性回填。wire 不入索引。
+- `domain/SearchIndex.kt`(接口 + SearchQuery/SearchHit/SearchResults,ADR-004 的 pg 迁移点)、`domain/Timeline.kt`(turnKey 公开、RecordRef/TimelineMessage 带 labels)。
+- `persistence/FtsSearchIndex.kt`(≥3 字符走 FTS 短语,<3 字符退化 LIKE 并**按关键词裁 ≤240 字片段**)、`LabelRepository.kt`、`StatsRepository.kt`、`RecordRepository`(labels 批量取 + exists)。
+- `api/SearchController.kt`(session→turn 分组)、`LabelController.kt`(CRUD/挂摘/标整轮)、`StatsController.kt`;`QueryController` 的详情带 labels。
+- 前端:`app/search`(GET 表单过滤侧栏 + `<mark>` 切段渲染)、`app/stats`(表 + cost 占比条)、`app/labels`(CRUD)、`components/Nav.tsx`、`TimelineRow`(每条打标菜单、每轮「标整轮」)、`lib/snippet.ts`。
+- 测试:后端 domain 18 + api 23;前端 vitest 9 + Playwright 1。全绿。
 
-## 环境/踩坑(会再踩的)
+## 口径/坑(会再踩的)
 
-- **Kotlin 必须 2.4.21**:2.5.0 在本机触发 `KotlinToolchainsImpl could not be instantiated`(Gradle 9.9.3 也无效)。Gradle 用项目 wrapper 9.9.3;`GRADLE_USER_HOME=F:\repo\gradle`,依赖缓存跨版本共享,升级不会全量重下。
-- **测试绝不能碰生产记录**:任何 `@SpringBootTest` 都要把 `mianyang.record-dir` 指到临时目录。已有守卫:`IngestScheduler` 由 `mianyang.ingest.scheduled` 控制,`api/src/test/resources/application.yml` 关闭它(注意该 yml **整体遮蔽** main 的,datasource 也要给兜底)。曾因漏这一条,测试把 2598 个生产 md 搬进临时库(已恢复,别再来一次)。
-- **Next 16 + MUI**:不能把 `Link` 当函数传给 client 组件(`CardActionArea component={Link}` → 500),用 `<Link>` 包 `CardContent`;`tsconfig` 已移除 `baseUrl`,只用 `paths`;MUI 组件不接受 `alignItems`/`flexWrap`/`display` 直接 prop,写进 `sx`。
-- **数据语义**:真实数据里 in 记录的 `turn` 可能指向更早的 in,且 turn 字段不带 `.md` → 分组键 = 「in 用自身 / 其余用 turn」,统一 `removeSuffix(".md")`。`tier=detail` 的 out 记录(纯工具调用轮)不进中列,是 recorder 分层语义,不是 bug。
-- `sqlite-jdbc` 的 `SUM(bool)` 是方言;统计 SQL 用 `CASE WHEN`。
+- **JSON 里错误标志叫 `error`**:Jackson 把 Kotlin `isError` 序列化成 `error`;DTO 已按实际形状命名(前端 W3 起 error chip 因此一直没显示,已修并有契约测试)。查询参数仍叫 `isError`。
+- **trigram 只索引 ≥3 字符**;两字中文词走 LIKE(全扫非 wire 的 ~1.7M 字,毫秒级)。片段必须裁短,否则工具输出几十万字撑爆响应。
+- **label 改名走 id**,`record_labels` 无需动;`PUT /api/labels/{id}`(不用 PATCH——默认 RestTemplate 的 JDK 客户端不支持 PATCH)。
+- **标整轮包含该轮 wire/tool/sys 记录**(数据模型不变,一次展开);搜索/时间线里 wire 不出现。
+- **RestTemplate 会把已 %-编码的中文再编一次** → 测试里直接传中文,别手动 URLEncoder。
+- 生产库已应用 V2(迁移前备份已删,可重建:回填 SELECT 在 V2 里)。DB 现 470MB(340M+ 是 wire 正文,不进索引)。
+- Kotlin 必须 2.4.21;`GRADLE_USER_HOME=F:\repo\gradle`;任何 `@SpringBootTest` 必须把 `mianyang.record-dir` 指到临时目录(曾把生产记录搬空)。
+- Next 16/MUI 9:不要把 `Link` 当函数传给 client 组件;MUI 组件不吃 `alignItems/flexWrap` 直接 prop(写 sx)。
 
 ## 数据现状
 
-- `D:/data/mianyang/{yangzhou,mianyang}/` 只余最新几个 md;`D:/data/mianyang/.processed/` 有 3135 个(真实摄取后的 30 天缓冲,ADR-003)。
-- 生产 DB `D:/data/mianyang/mianyang.db`:3135 条记录,2 个项目,6 个会话。**md 是传输格式,DB 才是长期存储**(忘掉这点会误判"数据丢了")。
-- `~/.pi` 的 session jsonl 是不动的兜底。
-- v1 遗留 2 个文件已被解析器拒收(留原地):`20261207193909-d3ac-in.md`、`20261207194317-9272-out.md`。
+- `D:/data/mianyang/mianyang.db`:**3700+ 条**(recorder 正在记录当前这个会话,数字持续增长),2 个项目,多会话。
+- `D:/data/mianyang/.processed/` 30 天缓冲;`~/.pi` jsonl 是不动的兜底。
+- 实测搜索样例:`正确的分支` 命中 17 条 ~1ms;`分支`(两字)命中 108 条走 LIKE。
 
-## 下一步
+## 下一步(等用户)
 
-1. **W4 = MIANYANG-6**:FTS5(trigram)中文全文搜索 + 过滤(项目/时间/role/label/isError)+ `/search` 页。注意 ADR-004:搜索索引藏在 domain `SearchIndex` 接口后(pg 迁移点);wire 不入 FTS;`V2__fts.sql` 迁移 + 同事务维护。
-2. **W5 = MIANYANG-7**:label CRUD(record 级多对多,改名级联,"标整轮"一键展开)+ 统计页(日×项目 × cost/token/轮数/工具调用/失败率)。
-3. 两者完成后 Release「原型 v0.1」完整 → 可能立新里程碑(搜索/统计完全体)。
+1. 用户指明的下一批要求(他说"全部完工后再提")。
+2. 待拍板:是否立新里程碑 / 激活 Sprint 1 / 关闭 Release 原型 v0.1。
+3. backlog 候选:搜索分页(现 limit 200 无 offset)、label 颜色/合并(需求文档明确不做)、SSE 自动刷新、e2e 覆盖搜索/统计页。
 
 ## 工作约定(全局 AGENTS.md 之外)
 
 - 用户用中文;可逆实现决策自主做,契约/格式变更先问。
-- **PR 流程**:代码切片走 `feat/MIANYANG-N-slug` 分支 + PR + squash 合入(PR 合入才算 item 完成);只有骨架/文档类小提交直推 main。
-- 实测优先:每切片必须用 `D:/data/mianyang` 真实数据跑一遍,不只靠测试。
+- PR 流程:代码切片走 `feat/MIANYANG-N-slug` + PR + squash。**本次 W4+W5 合成一个 PR(#4)**,因两切片共用 api.ts/layout/README 改动面,拆分要重复布线;后续切片仍按单票单 PR。
+- 实测优先:每切片必须用 `D:/data/mianyang` 真实数据跑一遍。
 - ponytail full:最小改动,不做没要的功能。
 - 会话收口更新本文件。
 
 ## suggested skills
 
 - `handoff` —— 收尾时更新本文件。
-- `tdd` —— W4 搜索解析/FTS 维护逻辑、W5 label 级联,先写测试。
-- `diagnosing-bugs` —— 若 FTS 中文分词或 trigram 行为异常(未验证项)。
-- `code-review` —— W5 收口前对整个 cockpit 做一次 review。
-- `brainstorming` —— 用户若对搜索交互/统计指标提新想法,先探意图再动手。
-- `ponytail` —— 已活跃,无需重调。
+- `tdd` —— 下一批若再动搜索/统计 SQL 或前端交互。
+- `code-review` —— 收口前对整个 cockpit 做一次 review(handoff 旧待办,可做)。
+- `brainstorming` —— 用户提新需求时先探意图。

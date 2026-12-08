@@ -74,7 +74,7 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
   };
 
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: '64px 1fr 3fr', gap: 2, py: 1, alignItems: 'start' }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: '64px 1fr 3fr', columnGap: 2, rowGap: 1, py: 1, alignItems: 'start' }}>
       <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', pt: 0.5 }}>
         {hhmm(msg.ts)}
       </Typography>
@@ -95,70 +95,72 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
             variant={switched ? 'filled' : 'outlined'}
           />
         )}
-        {msg.hasDetail && (
-          <Typography
-            component="span"
-            variant="caption"
-            sx={{ ml: 1, cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
-            onClick={toggle}
-          >
-            {open ? '收起细节' : '展开细节'}
-          </Typography>
-        )}
-        <Box sx={{ mt: 0.5, display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+      </Box>
+
+      <Box>
+        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center', minHeight: 24 }}>
+          {msg.hasDetail && (
+            <Typography
+              component="span"
+              variant="caption"
+              sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+              onClick={toggle}
+            >
+              {open ? '收起细节 ↑' : '展开细节 ↓'}
+            </Typography>
+          )}
           {msg.labels.map((l) => (
             <Chip key={l} size="small" color="secondary" variant="outlined" label={l} />
           ))}
           <LabelMenu label="＋ label" recordId={msg.recordId} applied={msg.labels} />
         </Box>
-      </Box>
-
-      <Box>
         <Typography
           variant="body2"
-          sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit' }}
+          sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', mt: 0.5 }}
         >
           {msg.body}
         </Typography>
-        {open && (
-          <Box sx={{ mt: 1 }}>
-            {error && (
-              <Typography variant="caption" color="error">
-                加载失败:{error}
-              </Typography>
-            )}
-            {!detail && !error && <CircularProgress size={16} />}
-            {detail && (
-              <Stack spacing={0.5}>
-                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-                  <Chip size="small" label={`${detail.role}/${detail.tier}`} />
-                  {detail.toolName && <Chip size="small" label={detail.toolName} />}
-                  {detail.error && <Chip size="small" color="error" label="error" />}
-                  {detail.tokensIn != null && <Chip size="small" label={`in ${detail.tokensIn}`} />}
-                  {detail.tokensOut != null && <Chip size="small" label={`out ${detail.tokensOut}`} />}
-                  {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
-                  {detail.chars != null && <Chip size="small" label={`${detail.chars} 字`} />}
-                </Stack>
-                <Box
-                  component="pre"
-                  sx={{
-                    m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
-                    fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                    maxHeight: 480, overflowY: 'auto',
-                  }}
-                >
-                  {detail.body}
-                </Box>
-                {detail.extraJson && (
-                  <Typography variant="caption" color="text.secondary">
-                    额外字段:{detail.extraJson}
-                  </Typography>
-                )}
-              </Stack>
-            )}
-          </Box>
-        )}
       </Box>
+
+      {/* 细节独立成行:从第二列起铺满,不与 in/out 正文同列 */}
+      {open && (
+        <Box sx={{ gridColumn: '2 / -1', borderLeft: 3, borderColor: 'divider', pl: 2, py: 0.5 }}>
+          {error && (
+            <Typography variant="caption" color="error">
+              加载失败:{error}
+            </Typography>
+          )}
+          {!detail && !error && <CircularProgress size={16} />}
+          {detail && (
+            <Stack spacing={0.5}>
+              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+                <Chip size="small" label={`${detail.role}/${detail.tier}`} />
+                {detail.toolName && <Chip size="small" label={detail.toolName} />}
+                {detail.error && <Chip size="small" color="error" label="error" />}
+                {detail.tokensIn != null && <Chip size="small" label={`in ${detail.tokensIn}`} />}
+                {detail.tokensOut != null && <Chip size="small" label={`out ${detail.tokensOut}`} />}
+                {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
+                {detail.chars != null && <Chip size="small" label={`${detail.chars} 字`} />}
+              </Stack>
+              <Box
+                component="pre"
+                sx={{
+                  m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
+                  fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                  maxHeight: 480, overflowY: 'auto',
+                }}
+              >
+                {detail.body}
+              </Box>
+              {detail.extraJson && (
+                <Typography variant="caption" color="text.secondary">
+                  额外字段:{detail.extraJson}
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </Box>
+      )}
     </Box>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hhmm, rowsWithDateHeaders, ymd, weekday } from '@/lib/time';
+import { hhmm, rowsWithDateHeaders, shiftDay, todayYmd, ymd, weekday } from '@/lib/time';
 
 describe('time formatting', () => {
   it('renders hour:minute, no seconds', () => {
@@ -12,6 +12,18 @@ describe('time formatting', () => {
 
   it('names weekday in chinese', () => {
     expect(['周日', '周一', '周二', '周三', '周四', '周五', '周六']).toContain(weekday('2026-12-08T04:32:59Z'));
+  });
+});
+
+describe('day arithmetic', () => {
+  it('shifts a date forwards and backwards across month/year', () => {
+    expect(shiftDay('2026-12-09', -1)).toBe('2026-12-08');
+    expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
+  });
+
+  it('today is local yyyy-mm-dd', () => {
+    expect(todayYmd()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
 
