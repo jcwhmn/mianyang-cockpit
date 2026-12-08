@@ -1,5 +1,5 @@
 /** 后端只读 API(端口 8090)。单机单人:环境变量可覆盖。 */
-const BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:8090';
+export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:8090';
 
 export type ProjectSummary = { project: string; sessions: number; records: number; lastTs: string | null; cost: number };
 export type SessionSummary = {
@@ -18,11 +18,14 @@ export type SessionTimeline = {
   sessionHash: string; project: string; startedAt: string; endedAt: string; turns: TimelineTurn[];
   since: string | null; earlierTurns: number;
 };
+/** 第三列视图:increment = 这次调用新增的对话(默认),request = 发出去的 payload,tools = 该轮全部底层记录。 */
+export type ViewMode = 'increment' | 'request' | 'tools';
 export type RecordDetail = {
   recordId: number; fileName: string; ts: string; seq: number; role: string; tier: string;
   model: string | null; provider: string | null; toolName: string | null; error: boolean | null;
   tokensIn: number | null; tokensOut: number | null; cost: number | null;
-  thinkingLevel: string | null; chars: number | null; extraJson: string | null; body: string; labels: string[];
+  thinkingLevel: string | null; chars: number | null; extraJson: string | null; body: string;
+  view: ViewMode; viewBody: string; wireRecordId: number | null; labels: string[];
 };
 export type SearchHit = {
   recordId: number; ts: string; role: string; toolName: string | null; error: boolean | null;
@@ -44,13 +47,13 @@ export type SearchParams = {
 };
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { cache: 'no-store' });
+  const res = await fetch(`${API_BASE}${path}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${path}`);
   return (await res.json()) as T;
 }
 
 async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method,
     cache: 'no-store',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -71,7 +74,8 @@ export const api = {
       `/api/sessions/${encodeURIComponent(hash)}/timeline${qs.size ? `?${qs}` : ''}`,
     );
   },
-  detail: (id: number) => get<RecordDetail>(`/api/records/${id}/detail`),
+  detail: (id: number, view: ViewMode = 'increment') =>
+    get<RecordDetail>(`/api/records/${id}/detail?view=${view}`),
   search: (p: SearchParams) =>
     get<SearchResponse>(
       '/api/search?' +

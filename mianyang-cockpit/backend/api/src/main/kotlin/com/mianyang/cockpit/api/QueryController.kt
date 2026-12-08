@@ -1,5 +1,6 @@
 package com.mianyang.cockpit.api
 
+import com.mianyang.cockpit.domain.DetailView
 import com.mianyang.cockpit.domain.RecordRef
 import com.mianyang.cockpit.domain.SessionTimeline
 import com.mianyang.cockpit.domain.TimelineAssembler
@@ -7,6 +8,7 @@ import com.mianyang.cockpit.persistence.ProjectSummary
 import com.mianyang.cockpit.persistence.RecordRepository
 import com.mianyang.cockpit.persistence.SessionSummary
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestParam
@@ -35,12 +37,16 @@ class QueryController(private val repo: RecordRepository) {
         return TimelineAssembler.assemble(refs, window)
     }
 
-    /** 单条详情(含 wire 原文),时间线默认不载,点开才取。 */
+    /** 单条详情,时间线默认不载,点开才取。view 选第三列视图:increment(默认)/request/tools。 */
     @GetMapping("/api/records/{id}/detail")
-    fun detail(@PathVariable id: Long): RecordDetail {
+    fun detail(
+        @PathVariable id: Long,
+        @RequestParam(defaultValue = DetailView.INCREMENT) view: String,
+    ): RecordDetail {
         val ref: RecordRef = repo.findById(id)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
         val r = ref.record
+        val turn = repo.turnRecords(r.sessionHash, TimelineAssembler.turnKey(r))
         return RecordDetail(
             recordId = ref.id,
             fileName = r.fileName,
@@ -60,9 +66,18 @@ class QueryController(private val repo: RecordRepository) {
             chars = r.chars,
             extraJson = r.extraJson,
             body = r.body,
+            view = view,
+            viewBody = DetailView.render(view, r, turn),
+            wireRecordId = DetailView.callWire(turn, r)?.id,
             labels = ref.labels,
         )
     }
+
+    /** 请求原文(text/plain;recorder 超过 512KB 会截断,截断处有标注)。 */
+    @GetMapping("/api/records/{id}/raw", produces = [MediaType.TEXT_PLAIN_VALUE])
+    fun raw(@PathVariable id: Long): String =
+        repo.findById(id)?.record?.body
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
 }
 
 data class RecordDetail(
@@ -84,5 +99,8 @@ data class RecordDetail(
     val chars: Long?,
     val extraJson: String?,
     val body: String,
+    val view: String = DetailView.INCREMENT,
+    val viewBody: String = "",
+    val wireRecordId: Long? = null,
     val labels: List<String> = emptyList(),
 )
