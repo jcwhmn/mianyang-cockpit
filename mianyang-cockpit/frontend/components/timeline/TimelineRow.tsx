@@ -74,7 +74,17 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
   };
 
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr) 170px', columnGap: 2, rowGap: 1, py: 1, alignItems: 'start' }}>
+    <Box
+      sx={{
+        display: 'grid',
+        // 收起:时:分 | 消息 | 操作;展开:消息与细节并排各占一半(顶部对齐),别丢最右操作列
+        gridTemplateColumns: open ? '64px minmax(0, 1fr) minmax(0, 1.2fr) 140px' : '64px minmax(0, 1fr) 140px',
+        columnGap: 2,
+        rowGap: 1,
+        py: 1,
+        alignItems: 'start',
+      }}
+    >
       <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', pt: 0.5 }}>
         {hhmm(msg.ts)}
       </Typography>
@@ -103,29 +113,9 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
         </Typography>
       </Box>
 
-      {/* 第三列只放操作/标注,不混正文 */}
-      <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-        {msg.hasDetail && (
-          <Typography
-            component="span"
-            variant="caption"
-            sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
-            onClick={toggle}
-          >
-            {open ? '收起细节 ↑' : '展开细节 ↓'}
-          </Typography>
-        )}
-        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-          {msg.labels.map((l) => (
-            <Chip key={l} size="small" color="secondary" variant="outlined" label={l} />
-          ))}
-          <LabelMenu label="＋ label" recordId={msg.recordId} applied={msg.labels} />
-        </Box>
-      </Stack>
-
-      {/* 细节独立成行:消息下方铺满,不与 in/out 正文同列 */}
+      {/* 细节与消息并排(右侧一列),顶部平齐,不压正文 */}
       {open && (
-        <Box sx={{ gridColumn: '2 / -1', borderLeft: 3, borderColor: 'divider', pl: 2, py: 0.5 }}>
+        <Box sx={{ borderLeft: 3, borderColor: 'divider', pl: 2, py: 0.5, minWidth: 0 }}>
           {error && (
             <Typography variant="caption" color="error">
               加载失败:{error}
@@ -162,6 +152,26 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
           )}
         </Box>
       )}
+      {/* 第三列只放操作/标注,不混正文 */}
+      <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+        {msg.hasDetail && (
+          <Typography
+            component="span"
+            variant="caption"
+            sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+            onClick={toggle}
+          >
+            {open ? '收起细节 ↑' : '展开细节 ↓'}
+          </Typography>
+        )}
+        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+          {msg.labels.map((l) => (
+            <Chip key={l} size="small" color="secondary" variant="outlined" label={l} />
+          ))}
+          <LabelMenu label="＋ label" recordId={msg.recordId} applied={msg.labels} />
+        </Box>
+      </Stack>
+
     </Box>
   );
 }
