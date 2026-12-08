@@ -15,6 +15,7 @@ dependencyManagement {
 }
 
 dependencies {
+    api(project(":domain"))
     api("org.springframework.boot:spring-boot-starter-data-jdbc")
     implementation("org.flywaydb:flyway-core")
     implementation("org.jetbrains.kotlin:kotlin-reflect")

@@ -24,3 +24,8 @@ dependencies {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 }
+
+// 测试 fixture 与 domain 共享(不复制粘贴)
+tasks.processTestResources {
+    from(rootProject.projectDir.resolve("domain/src/test/resources"))
+}
