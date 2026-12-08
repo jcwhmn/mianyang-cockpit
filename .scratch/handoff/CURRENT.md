@@ -12,13 +12,18 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 
 ## 当前状态
 
-- **recorder v0.4 已实现、已装、已实测**。代码在 `D:/code/mianyang/recorder/`(子项目,不在 ~/.pi 开发;`pi install ./recorder` 安装,改源码后重开会话或 `/reload` 生效)。
-- 产物:`D:/data/mianyang/<project>/` 下平铺的 md,文件名 `<UTCts>-<seq4>-<sess8>-<in|out|tool|sys|wire>.md`。
-- 两层:`tier: overview`(用户 prompt + agent 纯文本回复)/ `tier: detail`(thinking、工具调用参数、工具结果);旁挂 `sys`(system prompt,sha1 变更才写)与 `wire`(provider 原始 payload,sha1 去重,≤512KB)。
-- 关联字段:`parent`(链式上一条)、`turn`(本轮的 in)、`ts`/`seq`。frontmatter 全机器事实,值一律 `JSON.stringify`;frontmatter 后**空一行**再写正文。
-- 开关:`MIANYANG_RECORD_DIR`(默认 `D:/data/mianyang`)、`MIANYANG_RECORD_DETAIL=full|text`、`MIANYANG_RECORD_WIRE=1|0`。
-- 已知坑(都踩过,别再踩):session uuid 前 8 位是时间戳会撞 → 目录/key 用 `sha1(sessionId)8`;agent 正文里的 ``` 会打坏结构 → 围栏长度随内容变长;`before_agent_start` 的 `event.prompt` 才是已展开 skill/template 的最终输入;`message_end` 比 `agent_end` 好(分段、打断前输出也在)。
-- 已知局限(wire 不一定全量:续传型 provider 只发增量;`getSystemPrompt()` 不含 provider 层改写;S3 sink、skills/extensions 归因、写失败重试都未做)。
+- **recorder v0.4**:已装、已实测。
+- **mianyang-cockpit 后端**:W0/W1/W2 已合入 main。
+  - W0(PR 骨架):gradle 三模块 + Flyway V1 + /api/health。commit 28d2d8b / 2ba629f。
+  - W1(PR #1,1d7b559):`domain/RecordParser` + `persistence/RecordRepository` + `api/IngestService`(5s 扫描、幂等、.processed 30 天)。
+  - W2(PR #2,9dac376):`domain/TimelineAssembler` + 4 个只读端点(/api/projects、sessions、timeline、records/{id}/detail)。
+- **踩过的坑(必须记住)**:
+  - HealthIntegrationTest 只覆盖了 DB、没覆盖 `record-dir` → 测试进程把 2598 个**生产** md 搬进临时库。已修:定时摄取拆到 `IngestScheduler` + `mianyang.ingest.scheduled`(测试 yml 关)+ 回归测试 `SchedulerDisabledInTests`;**任何新测试必须显式设置 `mianyang.record-dir` 到临时目录**。数据已按 project 归位恢复。
+  - 真实数据里 **in 记录的 `turn` 可能指向更早的 in**;且 turn 字段不带 `.md` 后缀 → TimelineAssembler 用「in 自身 / 其余用 turn、统一去 .md」作分组键。
+  - `tier=detail` 的 out 记录(纯工具调用轮)不会进中列——这是 recorder 的分层语义,不是 bug。
+  - Kotlin 2.5.0 本机不可用(需 2.4.21);spring-data-jdbc 无 sqlite 方言 → 借 `JdbcPostgresDialect`;Boot 4 无 TestRestTemplate;test 任务须 `useJUnitPlatform()`;test 的 application.yml **整体遮蔽** main 的(不合并)。
+- **数据现状**:`D:/data/mianyang/{yangzhou,mianyang}/` 真实 md 已全部恢复(1966 + 788 余);`.processed/` 空(除新摄取的);生产 DB `D:/data/mianyang/mianyang.db` 已删(测试残留的 0 行库),首次启动 Flyway 重建。
+
 
 ## 数据现状
 
@@ -28,7 +33,8 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 ## 下一步(用户已定的方向)
 
 0. **已完成(2026-12-08)**:仓 `jcwhmn/mianyang-cockpit`(公开);yangzhou 独立项目 `MIANYANG`,MIANYANG-1(需求与架构细化,挂 Release「原型 v0.1」,milestone「准备工作完成」门禁);两轮 grill 需求定型;**五份文档全部定稿,里程碑已达成**。路线拍板:严肃实现,无抛弃式原型;测试 = 后端 Kotest/MockK unit + integration,前端 vitest + Playwright(沿 chess/yangzhou)。
-1. **下一步:W1(MIANYANG-3,解析器+摄取管线,In Progress 待开)**。W0 已完成(2026-12-08,commit 28d2d8b):后端 gradle 三模块(domain/persistence/api,Spring Boot 4.0.0/Kotlin 2.3.0/JDK25)+ Flyway V1(records/labels/record_labels)+ /api/health(integration test 用临时 sqlite 库;真实 DB 实测 `records:0` 绿);前端 Next.js 15/MUI 壳(端口 3100,build 绿)。已踩坑记档:spring-data-jdbc 无 sqlite 方言 → PersistenceConfig 借 `JdbcPostgresDialect.INSTANCE`(恰合 pg 迁移);Boot 4 的 TestRestTemplate 移位,用 RestTemplate + @LocalServerPort;test 任务须 useJUnitPlatform()。
+1. **W3 进行中(MIANYANG-5,In Progress)**:前端时间线页(三列/摘要行/届首日期/重启线/model badge),Next 16 + MUI 9,端口 3100,接 8090 API;计划 vitest + Playwright。
+2. W4 = FTS5 搜索(MIANYANG-6);W5 = label + 统计(MIANYANG-7)。
 
 ## 工作约定(全局 AGENTS.md 之外本项目特有)
 
