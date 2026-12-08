@@ -1,0 +1,9 @@
+node_modules/
+build/
+dist/
+target/
+.next/
+*.db
+*.db-journal
+__pycache__/
+.env

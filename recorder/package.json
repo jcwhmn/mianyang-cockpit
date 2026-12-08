@@ -1,0 +1,8 @@
+{
+  "name": "mianyang-recorder",
+  "version": "0.4.0",
+  "description": "pi extension:每条用户输入与每段 agent 文本输出各落一个 md",
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  }
+}
