@@ -48,12 +48,16 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
 
     fun count(): Long = jdbc.queryForObject("SELECT count(*) FROM records", Long::class.java)!!
 
+    fun exists(id: Long): Boolean =
+        jdbc.queryForObject("SELECT count(*) FROM records WHERE id = ?", Long::class.java, id)!! > 0
+
     /** 按文件名取一行(测试与查询共用)。 */
     fun findByFileName(fileName: String): Map<String, Any?> =
         jdbc.queryForMap("SELECT * FROM records WHERE file_name = ?", fileName)
 
     fun findById(id: Long): RecordRef? =
         jdbc.query("SELECT * FROM records WHERE id = ?", rowMapper, id).firstOrNull()
+            ?.let { it.copy(labels = labelsFor(jdbc, listOf(it.id))[it.id].orEmpty()) }
 
     fun projects(): List<ProjectSummary> =
         jdbc.query(
@@ -112,8 +116,11 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
             project,
         ).groupBy({ it.first }, { it.second })
 
-    fun sessionRecords(sessionHash: String): List<RecordRef> =
-        jdbc.query("SELECT * FROM records WHERE session_hash = ? ORDER BY seq", rowMapper, sessionHash)
+    fun sessionRecords(sessionHash: String): List<RecordRef> {
+        val refs = jdbc.query("SELECT * FROM records WHERE session_hash = ? ORDER BY seq", rowMapper, sessionHash)
+        val labels = labelsFor(jdbc, refs.map { it.id })
+        return refs.map { it.copy(labels = labels[it.id].orEmpty()) }
+    }
 
     private val rowMapper = RowMapper { rs, _ ->
         RecordRef(
@@ -148,5 +155,19 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
                 body = rs.getString("body"),
             ),
         )
+    }
+
+    companion object {
+        /** record → label 名列表(一条 SQL 批量取,时间线/搜索/详情共用)。 */
+        fun labelsFor(jdbc: JdbcTemplate, ids: List<Long>): Map<Long, List<String>> {
+            if (ids.isEmpty()) return emptyMap()
+            val placeholders = ids.joinToString(",") { "?" }
+            return jdbc.query(
+                "SELECT rl.record_id, l.name FROM record_labels rl JOIN labels l ON l.id = rl.label_id " +
+                    "WHERE rl.record_id IN ($placeholders) ORDER BY l.name",
+                { rs, _ -> rs.getLong("record_id") to rs.getString("name") },
+                *ids.toTypedArray(),
+            ).groupBy({ it.first }, { it.second })
+        }
     }
 }

@@ -1,7 +1,7 @@
 package com.mianyang.cockpit.domain
 
-/** 带库内 id 的记录(时间线/详情都要 id 供前端回取)。 */
-data class RecordRef(val id: Long, val record: ParsedRecord)
+/** 带库内 id 的记录(时间线/详情都要 id 供前端回取);labels 是 record 级用户标注。 */
+data class RecordRef(val id: Long, val record: ParsedRecord, val labels: List<String> = emptyList())
 
 data class TimelineMessage(
     val recordId: Long,
@@ -12,6 +12,7 @@ data class TimelineMessage(
     val model: String?,
     val modelChanged: Boolean,
     val hasDetail: Boolean,
+    val labels: List<String> = emptyList(),
 )
 
 data class TurnSummary(val tools: Int, val cost: Double, val models: List<String>)
@@ -77,6 +78,7 @@ object TimelineAssembler {
                             model = m.record.model,
                             modelChanged = modelChanged[m.id] == true,
                             hasDetail = turnFile in detailTurns,
+                            labels = m.labels,
                         )
                     },
                 )
@@ -97,6 +99,11 @@ object TimelineAssembler {
      * 分组键(去 .md 后缀,与 frontmatter 的 turn 口径一致)。
      * in = 自身(每条用户消息开新一轮;真实数据里 in 的 turn 可能指向更早的 in),其余 = turn 字段。
      */
-    private fun keyOf(r: ParsedRecord): String =
-        (if (r.role == "in") r.fileName else r.turn ?: r.fileName).removeSuffix(".md")
+    fun turnKey(r: ParsedRecord): String = turnKey(r.role, r.turn, r.fileName)
+
+    /** 同上,但只给三个字段(搜索聚合用,不必构造整条记录)。 */
+    fun turnKey(role: String, turn: String?, fileName: String): String =
+        (if (role == "in") fileName else turn ?: fileName).removeSuffix(".md")
+
+    private fun keyOf(r: ParsedRecord): String = turnKey(r)
 }

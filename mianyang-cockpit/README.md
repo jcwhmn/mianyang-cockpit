@@ -16,7 +16,15 @@ cd mianyang-cockpit/backend
 ./gradlew :api:bootRun   # 启动(前台;首次启动自动 Flyway 建表)
 ```
 
-- 入口点:**http://localhost:8090/api/health**(存活+记录数;摄取/时间线 API 随 W1/W2 落位)
+- 入口点:**http://localhost:8090/api/health**(存活+记录数)
+- API(全部只读,除 label 写操作):
+  - `GET /api/projects` / `GET /api/projects/{project}/sessions` / `GET /api/sessions/{hash}/timeline` / `GET /api/records/{id}/detail`
+  - `GET /api/search?q=&project=&role=&isError=&label=&from=&to=&limit=` —— 结果按 session→turn 分组,`snippet` 用 `<mark>` 包裹命中
+  - `GET /api/labels` · `POST /api/labels {name}` · `PUT /api/labels/{id} {name}` · `DELETE /api/labels/{id}`
+  - `PUT /api/records/{rid}/labels/{lid}` · `DELETE /api/records/{rid}/labels/{lid}` · `POST /api/sessions/{hash}/turns/{turnKey}/labels/{lid}`(标整轮)
+  - `GET /api/stats?from=&to=` —— 日×项目(cost/tokens/轮数/工具调用/失败率)+ 模型分布
+- 注意:JSON 里错误标志叫 **`error`**(Jackson 会把 Kotlin 的 `isError` 序列化成 `error`,DTO 直接按实际形状命名);查询参数仍叫 `isError`
+- 全文搜索:FTS5 `tokenize='trigram'`(中文无需分词);**两字词(<3 字符)自动退化 LIKE**;wire 不入索引(CHECK:V2 迁移用触发器同事务维护)
 - 测试:integration test 用临时 sqlite 库,不碰真实 DB;`gradle --stop` 可清理残留 daemon
 - 端口 8090 在 `api/src/main/resources/application.yml`
 
@@ -36,7 +44,10 @@ npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数�
 - 入口点:
   - **http://localhost:3100** —— 项目列表
   - **/p/{project}** —— 会话列表(会话之间有 `pi 重启` 分隔线)
-  - **/p/{project}/s/{sessionHash}** —— 三列时间线(时:分 | 我/agent 对话 | 展开细节);日期只在换天处显示一次
+  - **/p/{project}/s/{sessionHash}** —— 三列时间线(时:分 | 我/agent 对话 | 展开细节);日期只在换天处显示一次;每条可打/摘 label,每轮有「标整轮」
+  - **/search** —— 全文搜索 + 过滤侧栏(项目/role/成败/label/日期)
+  - **/stats** —— 日×项目统计 + 模型分布
+  - **/labels** —— label 增删改(改名按 id 级联到已有标注)
 - API 地址默认 `http://localhost:8090`,可用 `NEXT_PUBLIC_API_BASE` 覆盖;浏览器直连需后端 CORS(`WebConfig` 已放行 3100)
 
 ## 测试矩阵
@@ -44,8 +55,8 @@ npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数�
 | 层 | 命令 | 覆盖 |
 |---|---|---|
 | 后端 unit | `./gradlew :domain:test` | 解析器(真实 fixture)、时间线装配 |
-| 后端 integration | `./gradlew :api:test` | 摄取端到端(临时 sqlite + 临时记录目录)、API 契约 |
-| 前端 unit | `npm run test` | 时间格式、日期头插入逻辑 |
+| 后端 integration | `./gradlew :api:test` | 摄取端到端(临时 sqlite + 临时记录目录)、API 契约、Search(中文/两字回退/wire 排除/过滤组合)、Label(CRUD 级联/标整轮/时间线携带)、Stats(手算对账) |
+| 前端 unit | `npm run test` | 时间格式、日期头插入、搜索片段切分 |
 | 前端 e2e | `npm run test:e2e` | 项目 → 会话 → 时间线渲染 |
 
 **纪律:任何后端测试都必须把 `mianyang.record-dir` 指到临时目录**(测试 yml 已兜底关闭定时摄取;曾有测试把生产记录搬进了临时库)。

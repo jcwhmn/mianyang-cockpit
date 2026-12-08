@@ -60,7 +60,7 @@ export default async function TimelinePage({
               <Box key={row.key}>
                 <TimelineRow msg={tl.turns[row.turnIndex].messages[row.msgIndex]} />
                 {row.msgIndex === tl.turns[row.turnIndex].messages.length - 1 && (
-                  <TurnSummary turn={tl.turns[row.turnIndex]} />
+                  <TurnSummary turn={tl.turns[row.turnIndex]} sessionHash={tl.sessionHash} />
                 )}
               </Box>
             ),

@@ -1,10 +1,57 @@
 'use client';
 
 import { useState } from 'react';
-import { Box, Chip, CircularProgress, Stack, Typography } from '@mui/material';
-import type { RecordDetail, TimelineMessage, TimelineTurn } from '@/lib/api';
+import { useRouter } from 'next/navigation';
+import { Box, Button, Chip, CircularProgress, Menu, MenuItem, Stack, Typography } from '@mui/material';
+import type { LabelRow, RecordDetail, TimelineMessage, TimelineTurn } from '@/lib/api';
 import { api } from '@/lib/api';
 import { hhmm } from '@/lib/time';
+
+/** label 菜单:取全量 label,点击即挂/摘(写操作后 router.refresh())。 */
+function LabelMenu({
+  label, recordId, turn, sessionHash, applied,
+}: { label: string; recordId?: number; turn?: string; sessionHash?: string; applied: string[] }) {
+  const router = useRouter();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [all, setAll] = useState<LabelRow[]>([]);
+
+  const open = async (e: React.MouseEvent<HTMLElement>) => {
+    setAnchor(e.currentTarget);
+    try {
+      setAll(await api.labels());
+    } catch {
+      setAll([]);
+    }
+  };
+
+  const pick = async (l: LabelRow) => {
+    setAnchor(null);
+    try {
+      if (turn && sessionHash) await api.attachTurnLabel(sessionHash, turn, l.id);
+      else if (recordId != null) {
+        if (applied.includes(l.name)) await api.detachLabel(recordId, l.id);
+        else await api.attachLabel(recordId, l.id);
+      }
+      router.refresh();
+    } catch {
+      /* 错误由后端日志与下次刷新体现;前端不静默改状态 */
+    }
+  };
+
+  return (
+    <>
+      <Chip size="small" variant="outlined" label={label} onClick={open} sx={{ cursor: 'pointer' }} />
+      <Menu anchorEl={anchor} open={anchor != null} onClose={() => setAnchor(null)}>
+        {all.map((l) => (
+          <MenuItem key={l.id} onClick={() => pick(l)} selected={applied.includes(l.name)}>
+            {l.name} ({l.records})
+          </MenuItem>
+        ))}
+        {all.length === 0 && <MenuItem disabled>先去 label 页创建</MenuItem>}
+      </Menu>
+    </>
+  );
+}
 
 /** 每条消息:左 hh:mm | 中 正文 | 展开 → 右 detail(懒加载)。 */
 export function TimelineRow({ msg }: { msg: TimelineMessage }) {
@@ -58,6 +105,12 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
             {open ? '收起细节' : '展开细节'}
           </Typography>
         )}
+        <Box sx={{ mt: 0.5, display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+          {msg.labels.map((l) => (
+            <Chip key={l} size="small" color="secondary" variant="outlined" label={l} />
+          ))}
+          <LabelMenu label="＋ label" recordId={msg.recordId} applied={msg.labels} />
+        </Box>
       </Box>
 
       <Box>
@@ -80,7 +133,7 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
                 <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
                   <Chip size="small" label={`${detail.role}/${detail.tier}`} />
                   {detail.toolName && <Chip size="small" label={detail.toolName} />}
-                  {detail.isError && <Chip size="small" color="error" label="error" />}
+                  {detail.error && <Chip size="small" color="error" label="error" />}
                   {detail.tokensIn != null && <Chip size="small" label={`in ${detail.tokensIn}`} />}
                   {detail.tokensOut != null && <Chip size="small" label={`out ${detail.tokensOut}`} />}
                   {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
@@ -110,12 +163,50 @@ export function TimelineRow({ msg }: { msg: TimelineMessage }) {
   );
 }
 
-/** 每轮摘要行:工具数 / 费用 / 模型。 */
-export function TurnSummary({ turn }: { turn: TimelineTurn }) {
+/** 每轮摘要行:工具数 / 费用 / 模型 + 标整轮。 */
+export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; sessionHash: string }) {
+  const router = useRouter();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [all, setAll] = useState<LabelRow[]>([]);
+  const [result, setResult] = useState<string | null>(null);
+
+  const open = async (e: React.MouseEvent<HTMLElement>) => {
+    setAnchor(e.currentTarget);
+    try {
+      setAll(await api.labels());
+    } catch {
+      setAll([]);
+    }
+  };
+
   return (
-    <Typography variant="caption" color="text.secondary" sx={{ pl: '64px' }}>
-      {turn.summary.tools} 次工具 · ${turn.summary.cost.toFixed(6)} · {turn.summary.models.join(' → ') || '无模型'}
-    </Typography>
+    <Stack direction="row" spacing={1} sx={{ pl: '64px', alignItems: 'center', flexWrap: 'wrap' }}>
+      <Typography variant="caption" color="text.secondary">
+        {turn.summary.tools} 次工具 · ${turn.summary.cost.toFixed(6)} · {turn.summary.models.join(' → ') || '无模型'}
+      </Typography>
+      <Button size="small" onClick={open} sx={{ minWidth: 0, py: 0, fontSize: 12 }}>标整轮</Button>
+      {result && <Typography variant="caption" color="text.secondary">{result}</Typography>}
+      <Menu anchorEl={anchor} open={anchor != null} onClose={() => setAnchor(null)}>
+        {all.map((l) => (
+          <MenuItem
+            key={l.id}
+            onClick={async () => {
+              setAnchor(null);
+              try {
+                const r = await api.attachTurnLabel(sessionHash, turn.turnFile, l.id);
+                setResult(`已标「${l.name}」${r.affected} 条`);
+                router.refresh();
+              } catch (e) {
+                setResult(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            {l.name}
+          </MenuItem>
+        ))}
+        {all.length === 0 && <MenuItem disabled>先去 label 页创建</MenuItem>}
+      </Menu>
+    </Stack>
   );
 }
 
