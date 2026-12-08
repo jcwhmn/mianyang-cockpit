@@ -14,6 +14,8 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 
 - **recorder v0.4**:已装、已实测。
 - **mianyang-cockpit 后端**:W0/W1/W2 已合入 main。
+- **mianyang-cockpit 前端**:W3 已合(PR #3,90ff1f7);三列时间线/重启线/model 切换;vitest 7 + Playwright 1 绿。
+- **前端两个坑**:Next 16 不能把 `Link` 当函数传给 client 组件(`CardActionArea component={Link}` → 500,改用 `<Link>` 包 `CardContent`);`tsconfig` 的 `baseUrl` 已移除,只用 `paths`。浏览器直连 8090 需 CORS(`WebConfig`)。
   - W0(PR 骨架):gradle 三模块 + Flyway V1 + /api/health。commit 28d2d8b / 2ba629f。
   - W1(PR #1,1d7b559):`domain/RecordParser` + `persistence/RecordRepository` + `api/IngestService`(5s 扫描、幂等、.processed 30 天)。
   - W2(PR #2,9dac376):`domain/TimelineAssembler` + 4 个只读端点(/api/projects、sessions、timeline、records/{id}/detail)。
@@ -33,8 +35,16 @@ mianyang = pi 的「记录 + 驾驶舱」。当前在做第 1 步:**pi extension
 ## 下一步(用户已定的方向)
 
 0. **已完成(2026-12-08)**:仓 `jcwhmn/mianyang-cockpit`(公开);yangzhou 独立项目 `MIANYANG`,MIANYANG-1(需求与架构细化,挂 Release「原型 v0.1」,milestone「准备工作完成」门禁);两轮 grill 需求定型;**五份文档全部定稿,里程碑已达成**。路线拍板:严肃实现,无抛弃式原型;测试 = 后端 Kotest/MockK unit + integration,前端 vitest + Playwright(沿 chess/yangzhou)。
-1. **W3 进行中(MIANYANG-5,In Progress)**:前端时间线页(三列/摘要行/届首日期/重启线/model badge),Next 16 + MUI 9,端口 3100,接 8090 API;计划 vitest + Playwright。
-2. W4 = FTS5 搜索(MIANYANG-6);W5 = label + 统计(MIANYANG-7)。
+1. **下一阶段:W4 搜索(MIANYANG-6)+ W5 label/统计(MIANYANG-7)**,完成后 Release「原型 v0.1」完整。
+
+## 跑起来看(W3 已可浏览)
+
+```
+cd mianyang-cockpit/backend  && ./gradlew :api:bootRun     # 8090,自动摄取 D:/data/mianyang
+cd mianyang-cockpit/frontend && npm run dev                # 3100
+```
+
+入口:http://localhost:3100 → `/p/{project}` 会话列表(带 `pi 重启` 分隔线)→ `/p/{project}/s/{hash}` 三列时间线(时:分 | 我/agent | 展开 detail)。真实数据实测:2935 条记录 / 6 个会话。
 
 ## 工作约定(全局 AGENTS.md 之外本项目特有)
 
