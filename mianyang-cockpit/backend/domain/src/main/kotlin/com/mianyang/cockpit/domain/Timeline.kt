@@ -9,6 +9,8 @@ data class TimelineMessage(
     val role: String,
     val body: String,
     val chars: Long?,
+    val model: String?,
+    val modelChanged: Boolean,
     val hasDetail: Boolean,
 )
 
@@ -40,6 +42,16 @@ object TimelineAssembler {
         val detailTurns = ordered.filter { it.record.tier == "detail" || it.record.role in DETAIL_ROLES }
             .map { keyOf(it.record) }.toSet()
 
+        // 会话内 model 切换点:按 seq 顺序,变化的那条标记(用户要「从哪条信息开始变 model」)
+        var lastModel: String? = null
+        val modelChanged = HashMap<Long, Boolean>()
+        overview.filter { it.record.tier == "overview" }.sortedBy { it.record.seq }.forEach { ref ->
+            if (ref.record.role == "out" && ref.record.model != null) {
+                modelChanged[ref.id] = lastModel != null && ref.record.model != lastModel
+                lastModel = ref.record.model
+            }
+        }
+
         val turns = overview
             .filter { it.record.tier == "overview" }
             .groupBy { keyOf(it.record) }
@@ -55,13 +67,15 @@ object TimelineAssembler {
                         cost = inTurn.sumOf { it.record.cost ?: 0.0 },
                         models = inTurn.filter { it.record.role == "out" }.mapNotNull { it.record.model }.distinct(),
                     ),
-                    messages = msgs.map {
+                    messages = msgs.map { m ->
                         TimelineMessage(
-                            recordId = it.id,
-                            ts = it.record.ts,
-                            role = it.record.role,
-                            body = it.record.body,
-                            chars = it.record.chars,
+                            recordId = m.id,
+                            ts = m.record.ts,
+                            role = m.record.role,
+                            body = m.record.body,
+                            chars = m.record.chars,
+                            model = m.record.model,
+                            modelChanged = modelChanged[m.id] == true,
                             hasDetail = turnFile in detailTurns,
                         )
                     },

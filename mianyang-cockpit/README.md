@@ -25,13 +25,30 @@ cd mianyang-cockpit/backend
 ```bash
 cd mianyang-cockpit/frontend
 
-npm install    # 首次
-npm run build  # 构建验证
-npm run dev    # 开发模式
+npm install        # 首次
+npm run build      # 构建验证(TypeScript 类型检查含在内)
+npm run dev        # 开发模式
+npm run test       # unit(vitest + jsdom)
+npx playwright install chromium   # 首次跑 e2e 前装浏览器
+npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数据)
 ```
 
-- 入口点:**http://localhost:3100**(项目列表页;时间线随 W3 落位)
-- 依赖后端在 8090;API 地址后续进环境变量
+- 入口点:
+  - **http://localhost:3100** —— 项目列表
+  - **/p/{project}** —— 会话列表(会话之间有 `pi 重启` 分隔线)
+  - **/p/{project}/s/{sessionHash}** —— 三列时间线(时:分 | 我/agent 对话 | 展开细节);日期只在换天处显示一次
+- API 地址默认 `http://localhost:8090`,可用 `NEXT_PUBLIC_API_BASE` 覆盖;浏览器直连需后端 CORS(`WebConfig` 已放行 3100)
+
+## 测试矩阵
+
+| 层 | 命令 | 覆盖 |
+|---|---|---|
+| 后端 unit | `./gradlew :domain:test` | 解析器(真实 fixture)、时间线装配 |
+| 后端 integration | `./gradlew :api:test` | 摄取端到端(临时 sqlite + 临时记录目录)、API 契约 |
+| 前端 unit | `npm run test` | 时间格式、日期头插入逻辑 |
+| 前端 e2e | `npm run test:e2e` | 项目 → 会话 → 时间线渲染 |
+
+**纪律:任何后端测试都必须把 `mianyang.record-dir` 指到临时目录**(测试 yml 已兜底关闭定时摄取;曾有测试把生产记录搬进了临时库)。
 
 ## 启动顺序
 

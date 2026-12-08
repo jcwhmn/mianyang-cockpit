@@ -1,0 +1,133 @@
+'use client';
+
+import { useState } from 'react';
+import { Box, Chip, CircularProgress, Stack, Typography } from '@mui/material';
+import type { RecordDetail, TimelineMessage, TimelineTurn } from '@/lib/api';
+import { api } from '@/lib/api';
+import { hhmm } from '@/lib/time';
+
+/** 每条消息:左 hh:mm | 中 正文 | 展开 → 右 detail(懒加载)。 */
+export function TimelineRow({ msg }: { msg: TimelineMessage }) {
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<RecordDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const model = msg.role === 'out' ? msg.model : null;
+  const switched = msg.modelChanged;
+
+  const toggle = async () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !detail && msg.hasDetail) {
+      try {
+        setDetail(await api.detail(msg.recordId));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    }
+  };
+
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: '64px 1fr 3fr', gap: 2, py: 1, alignItems: 'start' }}>
+      <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', pt: 0.5 }}>
+        {hhmm(msg.ts)}
+      </Typography>
+
+      <Box>
+        <Chip
+          size="small"
+          label={msg.role === 'in' ? '我' : 'agent'}
+          color={msg.role === 'in' ? 'primary' : 'default'}
+          variant={msg.role === 'in' ? 'filled' : 'outlined'}
+        />
+        {model && (
+          <Chip
+            size="small"
+            sx={{ ml: 1 }}
+            label={switched ? `切换 → ${model}` : model}
+            color={switched ? 'warning' : 'default'}
+            variant={switched ? 'filled' : 'outlined'}
+          />
+        )}
+        {msg.hasDetail && (
+          <Typography
+            component="span"
+            variant="caption"
+            sx={{ ml: 1, cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+            onClick={toggle}
+          >
+            {open ? '收起细节' : '展开细节'}
+          </Typography>
+        )}
+      </Box>
+
+      <Box>
+        <Typography
+          variant="body2"
+          sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit' }}
+        >
+          {msg.body}
+        </Typography>
+        {open && (
+          <Box sx={{ mt: 1 }}>
+            {error && (
+              <Typography variant="caption" color="error">
+                加载失败:{error}
+              </Typography>
+            )}
+            {!detail && !error && <CircularProgress size={16} />}
+            {detail && (
+              <Stack spacing={0.5}>
+                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+                  <Chip size="small" label={`${detail.role}/${detail.tier}`} />
+                  {detail.toolName && <Chip size="small" label={detail.toolName} />}
+                  {detail.isError && <Chip size="small" color="error" label="error" />}
+                  {detail.tokensIn != null && <Chip size="small" label={`in ${detail.tokensIn}`} />}
+                  {detail.tokensOut != null && <Chip size="small" label={`out ${detail.tokensOut}`} />}
+                  {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
+                  {detail.chars != null && <Chip size="small" label={`${detail.chars} 字`} />}
+                </Stack>
+                <Box
+                  component="pre"
+                  sx={{
+                    m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
+                    fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                    maxHeight: 480, overflowY: 'auto',
+                  }}
+                >
+                  {detail.body}
+                </Box>
+                {detail.extraJson && (
+                  <Typography variant="caption" color="text.secondary">
+                    额外字段:{detail.extraJson}
+                  </Typography>
+                )}
+              </Stack>
+            )}
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
+/** 每轮摘要行:工具数 / 费用 / 模型。 */
+export function TurnSummary({ turn }: { turn: TimelineTurn }) {
+  return (
+    <Typography variant="caption" color="text.secondary" sx={{ pl: '64px' }}>
+      {turn.summary.tools} 次工具 · ${turn.summary.cost.toFixed(6)} · {turn.summary.models.join(' → ') || '无模型'}
+    </Typography>
+  );
+}
+
+/** 会话边界(重启线):session 变化处插一条。 */
+export function RestartDivider({ at, source }: { at: string; source?: string }) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, my: 2 }}>
+      <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+      <Typography variant="caption" color="text.secondary">
+        pi 重启 · {at}{source ? ` · ${source}` : ''}
+      </Typography>
+      <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+    </Box>
+  );
+}
