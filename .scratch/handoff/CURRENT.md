@@ -8,7 +8,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 - `D:/obsidian/projects/mianyang/` —— PRD、`cockpit-需求文档.md`、`cockpit-架构文档.md`、`cockpit-ADR.md`、`cockpit-开发流程.md`、`cockpit-设计文档.md`(§3 API 形状、§5 组件树、§7 切片表;时间线布局/搜索/label/stats 已按实测同步)。
 - `D:/code/mianyang/recorder/README.md`、`D:/code/mianyang/mianyang-cockpit/README.md`(运行/测试矩阵/API 清单,**别在这里重抄**)。
-- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#12 已 squash 合入 main。
+- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#13 已 squash 合入 main。
 
 ## 账本现状
 
@@ -31,7 +31,10 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - 会话页 `Container maxWidth={false}`（占满整页，列宽跟屏宽涨）;其他页仍 1200。1264 屏上只多 32px，1920 屏第二/三列约 562/1125。
 - 第二/三列之间是**列边界分割线**(第三列 `borderLeft` + `alignSelf: stretch`,收起时也是同宽空列,位置恒定)。
 - 顶部控件(左→右):起始时间(今天/昨天/日期/定位/全部)· **刷新**(整页 `location.reload()`,展开会收起、滚动位置由浏览器恢复;不能用普通 `<a>`,同页不同查询参数会被客户端路由接管成软导航)· 第三列视图开关(增量/请求/工具链,`?view=`,缺省增量)。
-- 第三列高度随行拉伸:`display:flex` 列、内部 `height:100%`、`pre` `flex: 1 1 auto; minHeight: 96`,**无 maxHeight/竖向滚动条**;实测每行 `pre 底边 = 第三列底边 ≥ 第二列底边`。
+- 第三列高度随行拉伸:`display:flex` 列、内部 `height:100%`、`pre` `flex: 1 1 auto; minHeight: 96`,**无 maxHeight/竖向滚动条**。
+- 中列有多少显示多少(PR #13,用户 2026-12-09 拍板):轮内除 wire/sys 外全部成行——`out detail`=「agent · 工具调用」、`tool`=「tool · 工具名」,detail 行正文截断 2000 字;正在跑的轮不用等最终回复。代价:长工具轮页面很长(实测 6 轮约 17 万 px 高)。
+- 本地时间口径(PR #13):前端展示与「今天/昨天」全按本机时区(`todayYmd` 修了 `toISOString` 的 0–8 点错位);第三列视图时间戳后端转本机时区;**库内继续存 UTC,不迁移**。
+- **进行中的轮之前“看不到新信息”不是故障**:recorder 只在模型说完整段话时写 out overview;现在工具循环也成行,但每行的「展开细节」仍只对该轮内记录有效。
 - 代码在 `mianyang-cockpit/frontend/components/timeline/TimelineRow.tsx`(`GRID` 常量 + `TimelineRow`/`TurnSummary`/`RestartDivider`)。
 - **第三列视图开关**(2026-12-09 新增,页面级、`?view=` 记住、缺省 `increment`):
 
