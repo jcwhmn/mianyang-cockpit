@@ -8,7 +8,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 - `D:/obsidian/projects/mianyang/` —— PRD、`cockpit-需求文档.md`、`cockpit-架构文档.md`、`cockpit-ADR.md`、`cockpit-开发流程.md`、`cockpit-设计文档.md`(§3 API 形状、§5 组件树、§7 切片表;时间线布局/搜索/label/stats 已按实测同步)。
 - `D:/code/mianyang/recorder/README.md`、`D:/code/mianyang/mianyang-cockpit/README.md`(运行/测试矩阵/API 清单,**别在这里重抄**)。
-- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#13 已 squash 合入 main。
+- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#14 已 squash 合入 main。
 
 ## 账本现状
 
@@ -70,7 +70,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步
 
-1. **本项目告一段落(用户 2026-12-09 明确)**。第三列三视图/刷新/列宽 1:2/占满整页已上 main(PR #12)。无在飞分支、无未提交改动。
+1. **进行中(PR #14 已合,用户 2026-12-09 改向)**:首页选项目直达跨会话时间线表,按轮分页每页 3 轮;`← 更早`/`更新 →`(最新页点击即重查库,不用 SSE);session/对话下拉直达;重启线画表内;会话列表页已废。已实测(页高 94 万→2 万 px,分页/直达/重启线均验)。
 2. 待拍板:Release 关闭 / 新里程碑 / Sprint 1 激活。
 3. backlog:搜索分页(现 limit 200 无 offset)、时间线**按轮**分页(现按日期窗口,单日超大会话会一次渲染全部)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
 
