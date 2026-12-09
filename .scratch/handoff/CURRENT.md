@@ -12,7 +12,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 账本现状
 
-- MIANYANG-1…9 全 **Done**。9(PR #16)= 中列只 in/out + 每页轮数下拉(3/5/10,`?limit=`)+「⇱ 最新」;废 PR #13 口径(旧「轮内除 wire/sys 全成行」作废)。
+- MIANYANG-1…10 全 **Done**。10(PR #19)= 无限滚动:滚动/「← 更早」「更新 →」增量插入不清屏(客户端 TimelineBoard 持累积 turns,wheel+scroll 双监听,向上插入校正 scrollTop);「⇱ 最新」/session/对话下拉三个直达仍清屏重置 3/5/10 条窗口。后端零改动。
 - 待建票:第三列视图(增量/请求/工具链 + `?view=` 开关)**已完成并合入(PR #12 / `b8cd142`)**;yangzhou 里没建这条票(建票归人)—拍板是否补建与补挂迭代。
 - Release「原型 v0.1」**仍 open**(用户 2026-12-09 明确:先不要结束 release)。
 - **Sprint 1 仍是 planned(未激活)**——这是他看到"看板空了"的直接原因;激活与否属排期决定,未动。
@@ -72,9 +72,8 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步
 
-1. **已完成(PR #16,MIANYANG-9 Done)**:中列只 in/out;每页轮数 3/5/10 下拉;⇱ 最新。真实数据实测过(中列芯片仅 我/agent/模型,tools 视图展开正常)。
-2. 待拍板:Release 关闭 / 新里程碑 / Sprint 1 激活。
-3. backlog:搜索分页(现 limit 200 无 offset)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
+1. 待拍板:Release 关闭 / 新里程碑 / Sprint 1 激活。
+2. backlog:搜索分页(现 limit 200 无 offset)、SSE 自动刷新(现靠「更新 →」重查)、e2e 覆盖搜索/统计页、code-review 整体过一遍。
 
 ## 工作约定(全局 AGENTS.md 之外)
 
