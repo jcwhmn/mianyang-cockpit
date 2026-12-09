@@ -39,7 +39,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - **中列 = 主对话,只认 in/out**(MIANYANG-9 定稿):轮 = 1 in + 1/0 out(overview),detail/tool/wire/sys 一律不进中列,展开细节走第三列;中列每行最多 in+out 两行。时间线窗口一次 1~10 轮(下拉可选)。
 - 本地时间口径(PR #13):前端展示与「今天/昨天」全按本机时区(`todayYmd` 修了 `toISOString` 的 0–8 点错位);第三列视图时间戳后端转本机时区;**库内继续存 UTC,不迁移**。
 - **每轮一行**(MIANYANG-9 定稿):中列一个 turn 一行(第一列 时间/轮级标签/＋label,第二列 in→out 消息块,第三列顶部「展开细节」);TurnSummary 是行下摘要;`out detail`/`tool` 只在第三列。
-- 第三列全文原样(2026-12-09,commit `0d237bd`):DetailView 无截断(原有每条 2000/总 24000/wire 4000 三处已删);request 视图可一次渲染 ~500KB wire。
+- 第三列:默认视图 = **工具链**(整轮全部底层记录原文,含 wire payload);三视图均无截断/无折叠(wire 正文也原样输出)。超大正文 >20 万字用只读 textarea + 70vh 内部滚动渲染(内容不变,避免页面被撑到百万 px 高)。实测一轮可达 11.7MB / 124 段,展开渲染 ~9s(纯文本排版成本)。
 - **进行中的轮之前“看不到新信息”不是故障**:recorder 只在模型说完整段话时写 out overview;现在工具循环也成行,但每行的「展开细节」仍只对该轮内记录有效。
 - 代码在 `mianyang-cockpit/frontend/components/timeline/TimelineRow.tsx`(`GRID` 常量 + `TimelineRow`/`TurnSummary`/`RestartDivider`)。
 - **第三列视图开关**(2026-12-09 新增,页面级、`?view=` 记住、缺省 `increment`):
