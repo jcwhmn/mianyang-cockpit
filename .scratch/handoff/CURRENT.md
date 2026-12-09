@@ -8,7 +8,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 - `D:/obsidian/projects/mianyang/` —— PRD、`cockpit-需求文档.md`、`cockpit-架构文档.md`、`cockpit-ADR.md`、`cockpit-开发流程.md`、`cockpit-设计文档.md`(§3 API 形状、§5 组件树、§7 切片表;时间线布局/搜索/label/stats 已按实测同步)。
 - `D:/code/mianyang/recorder/README.md`、`D:/code/mianyang/mianyang-cockpit/README.md`(运行/测试矩阵/API 清单,**别在这里重抄**)。
-- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#14 已 squash 合入 main。
+- 仓:https://github.com/jcwhmn/mianyang-cockpit(公开);PR #1–#15 已 squash 合入 main。
 
 ## 账本现状
 
@@ -32,6 +32,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
   - 工具栏:`← 更早` / `更新 →`(到最新页点它 = 重查库拉新轮,不用 SSE)+ 刷新 + 第三列三视图 + session/对话下拉直达(`?session=` / `?turn=`,目标轮当窗口最旧)
   - 页头 `第 X–Y 轮 / 共 Z 轮`;重启线画在表内 session 变化处
   - 轮序必须按 ts 排(seq 只在会话内有序,跨会话按 seq 会交错——踩过);会话页仍占满整页(maxWidth=false)
+- **skill 等 harness 注入块不进中列**(PR #15):「我」行只显示打字文字 + `…… harness 注入 N 字,见第三列`;注入块在第三列增量视图头部(`── 我 · harness 注入`),请求视图不重复。展示层截分,recorder 不动。用户消息以 `<skill` 开头(i=0)不截。
 - 第二/三列之间是**列边界分割线**(第三列 `borderLeft` + `alignSelf: stretch`,收起时也是同宽空列,位置恒定)。
 - 顶部控件(左→右):起始时间(今天/昨天/日期/定位/全部)· **刷新**(整页 `location.reload()`,展开会收起、滚动位置由浏览器恢复;不能用普通 `<a>`,同页不同查询参数会被客户端路由接管成软导航)· 第三列视图开关(增量/请求/工具链,`?view=`,缺省增量)。
 - 第三列高度随行拉伸:`display:flex` 列、内部 `height:100%`、`pre` `flex: 1 1 auto; minHeight: 96`,**无 maxHeight/竖向滚动条**。
