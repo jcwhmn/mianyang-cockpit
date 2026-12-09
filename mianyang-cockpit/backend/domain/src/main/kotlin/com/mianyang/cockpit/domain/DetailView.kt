@@ -1,5 +1,8 @@
 package com.mianyang.cockpit.domain
 
+import java.time.Instant
+import java.time.ZoneId
+
 /**
  * 第三列三种视图的文本投影(设计文档 §3):
  * request = 真正发出去的 payload;increment = 这次调用新加进对话的记录;tools = 该轮全部底层记录。
@@ -71,7 +74,7 @@ object DetailView {
             if (r.record.toolName != null) sb.append(" · ").append(r.record.toolName)
             if (r.record.isError == true) sb.append(" · error")
             if (r.record.chars != null) sb.append(" · ").append(r.record.chars).append(" 字")
-            sb.append(" · ").append(r.record.ts.take(19).takeLast(8))
+            sb.append(" · ").append(localHms(r.record.ts))
             if (r.record.role == "wire") {
                 sb.append("\n（wire 原文见「请求」视图）")
             } else {
@@ -88,4 +91,9 @@ object DetailView {
 
     private fun cap(body: String, n: Int): String =
         if (body.length <= n) body else body.take(n) + "\n…… 本条 ${body.length} 字,已显示前 $n"
+
+    /** ts(ISO UTC)→ 本机时区 HH:mm:ss(与 Timeline.localDate 同一转换口径)。 */
+    private fun localHms(ts: String): String =
+        runCatching { Instant.parse(ts).atZone(ZoneId.systemDefault()).toLocalTime().toString() }
+            .getOrDefault(ts.take(19).takeLast(8))
 }

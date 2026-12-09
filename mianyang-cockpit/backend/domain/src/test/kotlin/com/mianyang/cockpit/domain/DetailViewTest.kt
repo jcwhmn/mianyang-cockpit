@@ -75,6 +75,14 @@ class DetailViewTest {
     }
 
     @Test
+    fun `timestamps render in local time, not utc`() {
+        // 04:30:03Z 在 UTC+8 是 12:30:03;不该再出现 UTC 的 04:30:03
+        val text = DetailView.render(DetailView.TOOLS, outRow, turn)
+        assertFalse("04:30:03" in text, "still showing UTC time")
+        assertTrue("12:30:03" in text, "expected local 12:30:03")
+    }
+
+    @Test
     fun `tools stops at the total cap instead of rendering everything`() {
         val big = (1L..15L).map { q ->
             RecordRef(q + 10, record(q + 10, q, "tool", "detail", "2026-12-08T04:30:0${q % 10}Z", body = "x".repeat(20000)))

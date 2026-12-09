@@ -6,8 +6,9 @@ export type SessionSummary = {
   sessionHash: string; startedAt: string; endedAt: string; turns: number; cost: number; models: string[];
 };
 export type TimelineMessage = {
-  recordId: number; ts: string; role: 'in' | 'out' | string; body: string; chars: number | null;
-  model: string | null; modelChanged: boolean; hasDetail: boolean; labels: string[];
+  recordId: number; ts: string; role: 'in' | 'out' | 'tool' | string; tier: 'overview' | 'detail' | string;
+  body: string; chars: number | null; model: string | null; modelChanged: boolean; hasDetail: boolean;
+  toolName: string | null; labels: string[];
 };
 export type TimelineTurn = {
   turnFile: string; startedAt: string;

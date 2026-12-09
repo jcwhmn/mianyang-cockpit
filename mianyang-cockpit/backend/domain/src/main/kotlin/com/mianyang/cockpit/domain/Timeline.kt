@@ -10,11 +10,13 @@ data class TimelineMessage(
     val recordId: Long,
     val ts: String,
     val role: String,
+    val tier: String,
     val body: String,
     val chars: Long?,
     val model: String?,
     val modelChanged: Boolean,
     val hasDetail: Boolean,
+    val toolName: String? = null,
     val labels: List<String> = emptyList(),
 )
 
@@ -40,28 +42,29 @@ data class SessionTimeline(
 )
 
 /**
- * 记录行 → 时间线(设计文档 §3):中列只 in/out overview,detail 懒加载,turn 是分组单位。
+ * 记录行 → 时间线(设计文档 §3):中列不等于只等整轮——
+ * 轮内除 wire/sys 外全部成行(in、out 含 detail 的工具调用、tool 结果),有多少显示多少;
+ * detail 行正文截断展示,完整内容仍走第三列「展开细节」。wire 是请求 payload(单条可达数百KB)且每步一份,只留作细节;sys 每轮一份大提示,同样不进中列。turn 是分组单位。
  * 纯函数,零依赖(ADR-005)。since = 只显示该本地日期起的轮,之前的只给计数。
  */
 object TimelineAssembler {
     fun assemble(refs: List<RecordRef>, since: String? = null): SessionTimeline {
         val ordered = refs.sortedBy { it.record.seq }
-        val overview = ordered.filter { it.record.role == "in" || it.record.role == "out" }
         val detailTurns = ordered.filter { it.record.tier == "detail" || it.record.role in DETAIL_ROLES }
             .map { keyOf(it.record) }.toSet()
 
         // 会话内 model 切换点:按 seq 顺序,变化的那条标记(用户要「从哪条信息开始变 model」)
         var lastModel: String? = null
         val modelChanged = HashMap<Long, Boolean>()
-        overview.filter { it.record.tier == "overview" }.sortedBy { it.record.seq }.forEach { ref ->
+        ordered.filter { it.record.tier == "overview" }.forEach { ref ->
             if (ref.record.role == "out" && ref.record.model != null) {
                 modelChanged[ref.id] = lastModel != null && ref.record.model != lastModel
                 lastModel = ref.record.model
             }
         }
 
-        val turns = overview
-            .filter { it.record.tier == "overview" }
+        val turns = ordered
+            .filter { it.record.tier == "overview" && it.record.role in setOf("in", "out") }
             .groupBy { keyOf(it.record) }
             .entries
             .sortedBy { (_, msgs) -> msgs.first().record.seq }
@@ -75,19 +78,23 @@ object TimelineAssembler {
                         cost = inTurn.sumOf { it.record.cost ?: 0.0 },
                         models = inTurn.filter { it.record.role == "out" }.mapNotNull { it.record.model }.distinct(),
                     ),
-                    messages = msgs.map { m ->
-                        TimelineMessage(
-                            recordId = m.id,
-                            ts = m.record.ts,
-                            role = m.record.role,
-                            body = m.record.body,
-                            chars = m.record.chars,
-                            model = m.record.model,
-                            modelChanged = modelChanged[m.id] == true,
-                            hasDetail = turnFile in detailTurns,
-                            labels = m.labels,
-                        )
-                    },
+                    messages = inTurn
+                        .filter { it.record.role != "wire" && it.record.role != "sys" }
+                        .map { m ->
+                            TimelineMessage(
+                                recordId = m.id,
+                                ts = m.record.ts,
+                                role = m.record.role,
+                                tier = m.record.tier,
+                                body = if (m.record.tier == "detail") capBody(m.record.body) else m.record.body,
+                                chars = m.record.chars,
+                                model = m.record.model,
+                                modelChanged = modelChanged[m.id] == true,
+                                hasDetail = turnFile in detailTurns,
+                                toolName = m.record.toolName,
+                                labels = m.labels,
+                            )
+                        },
                 )
             }
 
@@ -116,6 +123,13 @@ object TimelineAssembler {
             .getOrElse { ts.take(10) }
 
     private val DETAIL_ROLES = setOf("tool", "sys", "wire")
+
+    /** detail 行中列截断(完整内容走第三列);overview 行(用户/最终回复)不截。 */
+    private const val DETAIL_BODY_CAP = 2000
+
+    private fun capBody(body: String): String =
+        if (body.length <= DETAIL_BODY_CAP) body
+        else body.take(DETAIL_BODY_CAP) + "\n…… 本条 ${body.length} 字,完整内容点「展开细节」"
 
     /**
      * 分组键(去 .md 后缀,与 frontmatter 的 turn 口径一致)。
