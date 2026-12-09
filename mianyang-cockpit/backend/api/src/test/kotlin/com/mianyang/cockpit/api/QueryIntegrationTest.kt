@@ -95,9 +95,7 @@ class QueryIntegrationTest {
         @Suppress("UNCHECKED_CAST")
         val messages = turn["messages"] as List<Map<String, Any?>>
         assertEquals(setOf("in", "out", "tool"), messages.map { it["role"] }.toSet())
-        assertTrue(messages.last()["role"] == "tool")
-        assertEquals("detail", messages.last()["tier"])
-        assertEquals("bash", messages.last()["toolName"])
+        assertTrue(messages.any { it["role"] == "tool" && it["tier"] == "detail" && it["toolName"] == "bash" })
         assertTrue(messages.all { it["hasDetail"] == true })
         @Suppress("UNCHECKED_CAST")
         val summary = turn["summary"] as Map<String, Any?>
@@ -175,6 +173,24 @@ class QueryIntegrationTest {
 
     private fun get(path: String): Map<String, Any?> =
         rest.getForObject("http://localhost:$port$path", Map::class.java)!!.mapKeys { it.key as String }
+
+    @Test
+    fun `project timeline spans sessions and marks turn session hashes`() {
+        ingest.run()
+        val tl = rest.getForObject("http://localhost:$port/api/projects/yangzhou/timeline", Map::class.java)!!
+        @Suppress("UNCHECKED_CAST")
+        val turns = tl["turns"] as List<Map<String, Any?>>
+        assertEquals("yangzhou", tl["project"])
+        assertTrue(turns.isNotEmpty())
+        // 多会话混在一张表:session 变化处前端画重启线,轮带自己的 sessionHash
+        assertTrue(turns.any { it["sessionHash"] == "a6a1a0c3" })
+        assertTrue((tl["earlierTurns"] as Number).toInt() >= 0)
+        // 未知项目 404
+        val code = runCatching {
+            rest.getForEntity("http://localhost:$port/api/projects/deadbeef/timeline", Map::class.java).statusCode
+        }.exceptionOrNull().let { (it as? org.springframework.web.client.HttpStatusCodeException)?.statusCode }
+        assertEquals(404, code?.value())
+    }
 
     @Test
     fun `unknown session is 404`() {

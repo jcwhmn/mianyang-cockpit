@@ -1,56 +1,171 @@
 import Link from 'next/link';
-import { Alert, Box, Container, Stack, Typography } from '@mui/material';
-import { api, type SessionSummary } from '@/lib/api';
-import { hhmm, ymd } from '@/lib/time';
-import { RestartDivider } from '@/components/timeline/TimelineRow';
+import { Alert, Box, Container, Divider, Paper, Stack, Typography } from '@mui/material';
+import { api, type SessionTimeline, type SessionSummary } from '@/lib/api';
+import { rowsWithDateHeaders, weekday, ymd, hhmm } from '@/lib/time';
+import { RestartDivider, TimelineRow, TurnSummary } from '@/components/timeline/TimelineRow';
+import { ReloadButton } from '@/components/ReloadButton';
+import { JumpSelect } from '@/components/JumpSelect';
 
 export const dynamic = 'force-dynamic';
 
-export default async function SessionsPage({ params }: { params: Promise<{ project: string }> }) {
+type Raw = Record<string, string | string[] | undefined>;
+
+/** 项目 = 一张跨会话时间线表,按轮分页(每页默认 3 轮);工具栏直达 session/轮。 */
+export default async function ProjectTimelinePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ project: string }>;
+  searchParams: Promise<Raw>;
+}) {
   const { project } = await params;
+  const raw = await searchParams;
+  const one = (k: string) => {
+    const v = raw[k];
+    return (Array.isArray(v) ? v[0] : v) ?? '';
+  };
+  const view = (['increment', 'request', 'tools'] as const).find((v) => v === one('view')) ?? 'increment';
+  const num = (k: string) => {
+    const n = Number(one(k));
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+  const offset = num('offset');
+  const limit = num('limit');
+  const turn = one('turn') || undefined;
+  const session = one('session') || undefined;
+
+  let tl: SessionTimeline | null = null;
   let sessions: SessionSummary[] = [];
   let error: string | null = null;
   try {
-    sessions = await api.sessions(project);
+    [tl, sessions] = await Promise.all([
+      api.projectTimeline(project, { offset, limit, turn, session }),
+      api.sessions(project),
+    ]);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
 
+  if (error) {
+    return (
+      <Container maxWidth={false} sx={{ py: 4 }}>
+        <Alert severity="error">{error}</Alert>
+      </Container>
+    );
+  }
+  if (!tl) {
+    return (
+      <Container maxWidth={false} sx={{ py: 4 }}>
+        <Alert severity="info">空</Alert>
+      </Container>
+    );
+  }
+
+  const rows = rowsWithDateHeaders(tl.turns);
+  const base = `/p/${project}`;
+  /** 窗口链接:换 offset/定位参数,保留当前视图。 */
+  const href = (o: { offset?: number; turn?: string; session?: string; view?: string }) => {
+    const q = new URLSearchParams({ view: o.view ?? view });
+    if (o.offset) q.set('offset', String(o.offset));
+    else if (o.turn) q.set('turn', o.turn);
+    else if (o.session) q.set('session', o.session);
+    return `${base}?${q}`;
+  };
+  const VIEWS: { v: 'increment' | 'request' | 'tools'; label: string }[] = [
+    { v: 'increment', label: '增量' },
+    { v: 'request', label: '请求' },
+    { v: 'tools', label: '工具链' },
+  ];
+
+  // session 边界:轮的 sessionHash 与上一轮不同 → 画重启线(按行 key 标记)
+  const sessionOf = (turnIndex: number) => tl.turns[turnIndex].sessionHash;
+  const sessionStartRows = new Set<string>();
+  rows.forEach((row, i) => {
+    if (
+      row.kind === 'msg' &&
+      row.msgIndex === 0 &&
+      (row.turnIndex === 0 || sessionOf(row.turnIndex) !== sessionOf(row.turnIndex - 1))
+    ) {
+      sessionStartRows.add(row.key);
+    }
+  });
+  const sessionOptions = sessions.map((s) => ({
+    value: s.sessionHash,
+    label: `${ymd(s.startedAt)} ${hhmm(s.startedAt)} · ${s.sessionHash} · ${s.turns} 轮`,
+    href: href({ session: s.sessionHash }),
+  }));
+  const turnOptions = tl.turns.map((t) => ({
+    value: t.turnFile,
+    label: `${ymd(t.startedAt)} ${hhmm(t.startedAt)} · ${t.messages[0]?.body.slice(0, 24) ?? ''}`,
+    href: href({ turn: t.turnFile }),
+  }));
+  const pageFrom = tl.totalTurns - tl.offset; // 新→旧编号:窗口第一轮是第几轮
+  const pageTo = pageFrom - tl.turns.length + 1;
+
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
+    <Container maxWidth={false} sx={{ py: 4 }}>
       <Typography variant="overline" color="text.secondary">
         <Link href="/" style={{ color: 'inherit' }}>← 项目</Link>
       </Typography>
-      <Typography variant="h5" gutterBottom>{project} · 会话</Typography>
+      <Typography variant="h6" gutterBottom>
+        {project} · 第 {pageTo}–{pageFrom} 轮 / 共 {tl.totalTurns} 轮
+      </Typography>
 
-      {error && <Alert severity="error">{error}(后端 8090 起了吗?)</Alert>}
-      {!error && sessions.length === 0 && (
-        <Alert severity="info">没有会话。先让后端摄取(D:/data/mianyang 下要有记录 md)。</Alert>
-      )}
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
+        {/* 到最新页时「更新 →」就是重新读库:有新轮即拉出(不用 SSE) */}
+        {tl.hasOlder && (
+          <Link href={href({ offset: tl.offset + tl.turns.length })} style={{ fontSize: 13 }}>← 更早</Link>
+        )}
+        <Link href={href({ offset: Math.max(0, tl.offset - tl.turns.length) })} style={{ fontSize: 13 }}>
+          更新 →
+        </Link>
+        {!tl.hasNewer && (
+          <Typography variant="caption" color="text.secondary">(已是最新;点「更新 →」重查库)</Typography>
+        )}
+        <ReloadButton />
+        <Typography variant="caption" color="text.secondary">第三列:</Typography>
+        {VIEWS.map(({ v, label }) => (
+          <Link
+            key={v}
+            href={href({ view: v })}
+            style={{ fontSize: 13, fontWeight: v === view ? 700 : 400, textDecoration: v === view ? 'none' : 'underline' }}
+          >
+            {label}
+          </Link>
+        ))}
+        {sessionOptions.length > 0 && <JumpSelect label="session…" value="" options={sessionOptions} />}
+        {turnOptions.length > 0 && <JumpSelect label="对话…" value="" options={turnOptions} />}
+      </Stack>
 
-      {/* 每个会话 = 一次 pi 启动;会话之间画重启线(用户需求:一眼看出这里重启过) */}
-      {!error && sessions.map((s) => (
-        <Box key={s.sessionHash}>
-          <RestartDivider at={`${ymd(s.startedAt)} ${hhmm(s.startedAt)}`} source={s.models[0]} />
-          <Stack direction="row" spacing={2} sx={{ px: 0.5, alignItems: 'baseline' }}>
-            <Link href={`/p/${project}/s/${s.sessionHash}`} style={{ fontWeight: 600 }}>
-              {s.sessionHash}
-            </Link>
-            <Typography variant="caption" color="text.secondary">
-              {hhmm(s.startedAt)} → {hhmm(s.endedAt)} · {s.turns} 轮 · ${s.cost.toFixed(6)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {s.models.join(' → ')}
-            </Typography>
-          </Stack>
-        </Box>
-      ))}
+      {tl.turns.length === 0 && <Alert severity="info">这个位置没有轮。</Alert>}
 
-      <Box sx={{ mt: 3 }}>
-        <Typography variant="caption" color="text.secondary">
-          每条分隔线 = 一次 pi 会话启动(新进程 = 新会话)。
-        </Typography>
-      </Box>
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Stack spacing={0}>
+          {rows.map((row) =>
+            row.kind === 'date' ? (
+              <Box key={row.key} sx={{ pt: 2, pb: 1 }}>
+                <Typography variant="subtitle2" color="text.secondary">
+                  {row.date} {weekday(tl.startedAt)}
+                </Typography>
+                <Divider />
+              </Box>
+            ) : (
+              <Box key={row.key}>
+                {sessionStartRows.has(row.key) && (
+                  <RestartDivider
+                    at={`${ymd(tl.turns[row.turnIndex].startedAt)} ${hhmm(tl.turns[row.turnIndex].startedAt)}`}
+                    source={tl.turns[row.turnIndex].summary.models[0]}
+                  />
+                )}
+                <TimelineRow msg={tl.turns[row.turnIndex].messages[row.msgIndex]} view={view} />
+                {row.msgIndex === tl.turns[row.turnIndex].messages.length - 1 && (
+                  <TurnSummary turn={tl.turns[row.turnIndex]} />
+                )}
+              </Box>
+            ),
+          )}
+        </Stack>
+      </Paper>
     </Container>
   );
 }

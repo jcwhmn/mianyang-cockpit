@@ -194,8 +194,8 @@ export function TimelineRow({ msg, view }: { msg: TimelineMessage; view: ViewMod
   );
 }
 
-/** 每轮摘要行:第一列「标整轮」,第二列摘要文本;与消息同列宽。 */
-export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; sessionHash: string }) {
+/** 每轮摘要行:第一列「标整轮」,第二列摘要文本;与消息同列宽。标整轮用轮自己的 sessionHash。 */
+export function TurnSummary({ turn }: { turn: TimelineTurn }) {
   const router = useRouter();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [all, setAll] = useState<LabelRow[]>([]);
@@ -229,7 +229,7 @@ export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; session
             onClick={async () => {
               setAnchor(null);
               try {
-                const r = await api.attachTurnLabel(sessionHash, turn.turnFile, l.id);
+                const r = await api.attachTurnLabel(turn.sessionHash, turn.turnFile, l.id);
                 setResult(`已标「${l.name}」${r.affected} 条`);
                 router.refresh();
               } catch (e) {
@@ -246,10 +246,10 @@ export function TurnSummary({ turn, sessionHash }: { turn: TimelineTurn; session
   );
 }
 
-/** 会话边界(重启线):session 变化处插一条。 */
-export function RestartDivider({ at, source }: { at: string; source?: string }) {
+/** 会话边界(重启线):session 变化处插一条;id 供 session 下拉锚点直达。 */
+export function RestartDivider({ at, source, id }: { at: string; source?: string; id?: string }) {
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, my: 2 }}>
+    <Box id={id} sx={{ display: 'flex', alignItems: 'center', gap: 1, my: 2 }}>
       <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
       <Typography variant="caption" color="text.secondary">
         pi 重启 · {at}{source ? ` · ${source}` : ''}

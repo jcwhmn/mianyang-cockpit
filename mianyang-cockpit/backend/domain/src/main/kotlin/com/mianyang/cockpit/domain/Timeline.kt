@@ -24,6 +24,7 @@ data class TurnSummary(val tools: Int, val cost: Double, val models: List<String
 
 data class TimelineTurn(
     val turnFile: String,
+    val sessionHash: String,
     val startedAt: String,
     val summary: TurnSummary,
     val messages: List<TimelineMessage>,
@@ -39,6 +40,11 @@ data class SessionTimeline(
     val since: String? = null,
     /** 窗口之前的轮数(前端「向上翻」用)。 */
     val earlierTurns: Int = 0,
+    /** 项目级按轮分页(首页的表):本窗口在全部轮中的起点(0 = 最新)。 */
+    val offset: Int = 0,
+    val totalTurns: Int = turns.size,
+    val hasOlder: Boolean = false,
+    val hasNewer: Boolean = false,
 )
 
 /**
@@ -49,7 +55,7 @@ data class SessionTimeline(
  */
 object TimelineAssembler {
     fun assemble(refs: List<RecordRef>, since: String? = null): SessionTimeline {
-        val ordered = refs.sortedBy { it.record.seq }
+        val ordered = refs.sortedWith(compareBy({ it.record.ts }, { it.record.seq }))
         val detailTurns = ordered.filter { it.record.tier == "detail" || it.record.role in DETAIL_ROLES }
             .map { keyOf(it.record) }.toSet()
 
@@ -67,11 +73,13 @@ object TimelineAssembler {
             .filter { it.record.tier == "overview" && it.record.role in setOf("in", "out") }
             .groupBy { keyOf(it.record) }
             .entries
-            .sortedBy { (_, msgs) -> msgs.first().record.seq }
+            // 跨会话:seq 只在会话内有序,轮序必须按时间(结合 ts/seq 会话内并列时兜底)
+            .sortedBy { (_, msgs) -> msgs.first().record.ts }
             .map { (turnFile, msgs) ->
                 val inTurn = ordered.filter { keyOf(it.record) == turnFile }
                 TimelineTurn(
                     turnFile = turnFile,
+                    sessionHash = msgs.first().record.sessionHash,
                     startedAt = msgs.first().record.ts,
                     summary = TurnSummary(
                         tools = inTurn.count { it.record.role == "tool" },

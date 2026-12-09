@@ -129,6 +129,39 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
         return refs.map { it.copy(labels = labels[it.id].orEmpty()) }
     }
 
+    /** 项目全部记录(跨会话时间线用):按 (ts, seq) 排,seq 只在会话内有序。 */
+    fun projectRecords(project: String): List<RecordRef> {
+        val refs = jdbc.query(
+            "SELECT * FROM records WHERE project = ? ORDER BY ts, seq", rowMapper, project,
+        )
+        val labels = labelsFor(jdbc, refs.map { it.id })
+        return refs.map { it.copy(labels = labels[it.id].orEmpty()) }
+    }
+
+    /** 轮索引(项目级):key = 轮标识,mts = 轮内最早 ts,按新→旧。 */
+    data class TurnIndexEntry(val key: String, val minTs: String, val sessionHash: String)
+
+    fun projectTurnIndex(project: String): List<TurnIndexEntry> =
+        jdbc.query(
+            """SELECT COALESCE(turn, file_name) AS k, MIN(ts) AS mts, MIN(session_hash) AS sess
+               FROM records WHERE project = ?
+               GROUP BY COALESCE(turn, file_name) ORDER BY mts DESC""".trimIndent(),
+            { rs, _ -> TurnIndexEntry(rs.getString("k"), rs.getString("mts"), rs.getString("sess")) },
+            project,
+        )
+
+    /** 取指定几个轮的全部记录(轮分页窗口)。 */
+    fun recordsByTurnKeys(project: String, keys: List<String>): List<RecordRef> {
+        if (keys.isEmpty()) return emptyList()
+        val placeholders = keys.joinToString(",") { "?" }
+        val refs = jdbc.query(
+            "SELECT * FROM records WHERE project = ? AND COALESCE(turn, file_name) IN ($placeholders) ORDER BY ts, seq",
+            rowMapper, project, *keys.toTypedArray(),
+        )
+        val labels = labelsFor(jdbc, refs.map { it.id })
+        return refs.map { it.copy(labels = labels[it.id].orEmpty()) }
+    }
+
     private val rowMapper = RowMapper { rs, _ ->
         RecordRef(
             id = rs.getLong("id"),
