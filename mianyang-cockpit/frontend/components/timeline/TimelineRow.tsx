@@ -105,17 +105,10 @@ export function TimelineRow({ msg, view }: { msg: TimelineMessage; view: ViewMod
       <Box sx={{ minWidth: 0 }}>
         <Chip
           size="small"
-          label={
-            msg.role === 'in'
-              ? '我'
-              : msg.role === 'tool'
-                ? `tool${msg.toolName ? ` · ${msg.toolName}` : ''}`
-                : msg.tier === 'detail'
-                  ? 'agent · 工具调用'
-                  : 'agent'
-          }
-          color={msg.role === 'in' ? 'primary' : msg.role === 'tool' ? 'warning' : 'default'}
-          variant={msg.role === 'in' || msg.role === 'tool' || msg.tier === 'detail' ? 'outlined' : 'filled'}
+          // MIANYANG-9:中列只可能是 in/out(主对话),tool/detail 行由后端过滤掉了
+          label={msg.role === 'in' ? '我' : 'agent'}
+          color={msg.role === 'in' ? 'primary' : 'default'}
+          variant={msg.role === 'in' ? 'outlined' : 'filled'}
         />
         {model && (
           <Chip

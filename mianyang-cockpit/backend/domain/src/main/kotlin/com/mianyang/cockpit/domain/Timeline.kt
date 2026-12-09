@@ -48,9 +48,8 @@ data class SessionTimeline(
 )
 
 /**
- * 记录行 → 时间线(设计文档 §3):中列不等于只等整轮——
- * 轮内除 wire/sys 外全部成行(in、out 含 detail 的工具调用、tool 结果),有多少显示多少;
- * detail 行正文截断展示,完整内容仍走第三列「展开细节」。wire 是请求 payload(单条可达数百KB)且每步一份,只留作细节;sys 每轮一份大提示,同样不进中列。turn 是分组单位。
+ * 记录行 → 时间线(设计文档 §3):中列 = 主对话,每轮只有 in/out 两行(overview);
+ * detail/tool/wire/sys 一律不进中列,「展开细节」走第三列。turn 是分组单位。
  * 纯函数,零依赖(ADR-005)。since = 只显示该本地日期起的轮,之前的只给计数。
  */
 object TimelineAssembler {
@@ -87,14 +86,15 @@ object TimelineAssembler {
                         models = inTurn.filter { it.record.role == "out" }.mapNotNull { it.record.model }.distinct(),
                     ),
                     messages = inTurn
-                        .filter { it.record.role != "wire" && it.record.role != "sys" }
+                        // MIANYANG-9:中列只认主对话(overview 的 in/out);detail/tool/wire/sys 留给第三列
+                        .filter { it.record.tier == "overview" && it.record.role in setOf("in", "out") }
                         .map { m ->
                             TimelineMessage(
                                 recordId = m.id,
                                 ts = m.record.ts,
                                 role = m.record.role,
                                 tier = m.record.tier,
-                                body = if (m.record.tier == "detail") capBody(m.record.body) else userText(m.record),
+                                body = userText(m.record),
                                 chars = m.record.chars,
                                 model = m.record.model,
                                 modelChanged = modelChanged[m.id] == true,
@@ -131,13 +131,6 @@ object TimelineAssembler {
             .getOrElse { ts.take(10) }
 
     private val DETAIL_ROLES = setOf("tool", "sys", "wire")
-
-    /** detail 行中列截断(完整内容走第三列);overview 行(用户/最终回复)不截。 */
-    private const val DETAIL_BODY_CAP = 2000
-
-    private fun capBody(body: String): String =
-        if (body.length <= DETAIL_BODY_CAP) body
-        else body.take(DETAIL_BODY_CAP) + "\n…… 本条 ${body.length} 字,完整内容点「展开细节」"
 
     /**
      * 用户消息中列只显示真正打字的文字:skill 等 harness 注入块(<skill …)不是对话,
