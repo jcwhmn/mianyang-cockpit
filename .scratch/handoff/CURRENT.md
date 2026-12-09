@@ -56,7 +56,8 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步
 
-1. **MIANYANG-11(To Do,唯一在办票)**:第三列 wire 正文 JSON 美化——2 空格缩进、一行一字段;**内容一字不删不截断**;非 wire 记录与中列零改动;截断的 wire 必须回退原文不报错。`domain` 零依赖,别拉 Jackson(建议手写扫描器:尊重字符串/转义,只重排空白)。
+1. **MIANYANG-11(进行中,已开工未写代码)**:第三列 wire 正文 JSON 美化——2 空格缩进、一行一字段;**内容一字不删不截断**;非 wire 记录与中列零改动;截断的 wire 必须回退原文不报错。`domain` 零依赖,别拉 Jackson(建议手写扫描器:尊重字符串/转义,只重排空白)。
+   - 已 `assign me`、`move In Progress`、挂入 Sprint 1(planned)、建分支 `feat/MIANYANG-11-json-pretty`(未提交任何代码)。
 2. 待拍板(未回答):**视图开关(增量/请求/工具链)删不删**。用户已确认「全量 + 慢」可以接受,倾向删掉开关固定为全文;删属已发布语义变更,须用户点头。
 3. backlog:搜索分页(现 limit 200 无 offset)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
 
