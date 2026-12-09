@@ -76,30 +76,17 @@ class DetailViewTest {
     }
 
     @Test
-    fun `tools lists every detail record with full bodies, wire included`() {
-        val text = DetailView.render(DetailView.TOOLS, outRow, turn)
-        listOf("sys", "out", "tool · bash", "wire").forEach { assertTrue(it in text, "missing $it") }
-        assertTrue("工具结果" in text)
-        assertTrue("系统提示" in text)
-        assertTrue("WIRE-TWO" in text) // wire 原文原样,不再折叠成标题行
-        assertFalse("最终回复" in text)
-    }
-
-    @Test
-    fun `timestamps render in local time, not utc`() {
+    fun `increment carries the local time of each record, not utc`() {
         // 04:30:03Z 在 UTC+8 是 12:30:03;不该再出现 UTC 的 04:30:03
-        val text = DetailView.render(DetailView.TOOLS, outRow, turn)
+        val text = DetailView.render(DetailView.INCREMENT, outRow, turn)
         assertFalse("04:30:03" in text, "still showing UTC time")
         assertTrue("12:30:03" in text, "expected local 12:30:03")
     }
 
     @Test
-    fun `tools renders every record in full, no truncation`() {
-        val big = (1L..15L).map { q ->
-            RecordRef(q + 10, record(q + 10, q, "tool", "detail", "2026-12-08T04:30:0${q % 10}Z", body = "x".repeat(20000)))
-        }
-        val text = DetailView.render(DetailView.TOOLS, outRow, big)
-        assertFalse("已省略" in text)
-        assertEquals(15 * 20000, text.count { it == 'x' })
+    fun `injected blocks are exposed for the paged tools view`() {
+        val withSkill = record(9, 0, "in", "overview", "2026-12-08T04:30:00Z", body = "接续 handoff\\n\\n<skill name=\"handoff\">SKILLBODY</skill>")
+        assertEquals("<skill name=\"handoff\">SKILLBODY</skill>", DetailView.injectedOf(withSkill))
+        assertEquals(null, DetailView.injectedOf(outRow))
     }
 }

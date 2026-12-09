@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Box, Button, Chip, CircularProgress, Link, Menu, MenuItem, Stack, Typography } from '@mui/material';
-import type { LabelRow, RecordDetail, TimelineMessage, TimelineTurn, ViewMode } from '@/lib/api';
+import type { DetailRow, LabelRow, RecordDetail, TimelineMessage, TimelineTurn, TurnDetails, ViewMode } from '@/lib/api';
 import { api, API_BASE } from '@/lib/api';
 import { hhmm } from '@/lib/time';
 
@@ -67,6 +67,117 @@ function RawBody({ text }: { text: string }) {
   );
 }
 
+/** 本地 HH:mm:ss(与后端 DetailView 标题行同一口径)。 */
+function hms(ts: string): string {
+  const d = new Date(ts);
+  return isNaN(d.getTime()) ? ts.slice(11, 19) : d.toTimeString().slice(0, 8);
+}
+
+/**
+ * 第三列「工具链」分页(MIANYANG-12):一轮 detail 记录 10 条/页,wire 正文点开才取。
+ * 改动前是后端把整轮拼成一段文本一次下发——最大一轮 87MB、排版 4 秒。
+ */
+function DetailPager({ entryId }: { entryId: number }) {
+  const [head, setHead] = useState<TurnDetails | null>(null);
+  const [rows, setRows] = useState<DetailRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = async (offset: number) => {
+    setLoading(true);
+    try {
+      const d = await api.turnDetails(entryId, offset);
+      setHead(d);
+      setRows((prev) => (offset === 0 ? d.records : [...prev, ...d.records]));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setHead(null);
+    setRows([]);
+    void load(0);
+  }, [entryId]);
+
+  return (
+    <Stack spacing={1} sx={{ mt: 0.5 }}>
+      {error && (
+        <Typography variant="caption" color="error">
+          加载失败:{error}
+        </Typography>
+      )}
+      {head?.injected && (
+        <Box>
+          <Typography variant="caption" color="text.secondary">
+            ── 我 · harness 注入({head.injected.length} 字)
+          </Typography>
+          <RawBody text={head.injected} />
+        </Box>
+      )}
+      {rows.map((r) => (
+        <DetailBlock key={r.recordId} row={r} />
+      ))}
+      {!head && loading && <CircularProgress size={16} />}
+      {head && head.hasMore && (
+        <Typography
+          component="span"
+          variant="caption"
+          sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+          onClick={() => void load(rows.length)}
+        >
+          {loading ? '载入中…' : `更多 ↓（已 ${rows.length} / ${head.total}）`}
+        </Typography>
+      )}
+      {head && !head.hasMore && head.total > 0 && (
+        <Typography variant="caption" color="text.secondary">
+          共 {head.total} 条
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+/** 一条底层记录:标题行 + 正文;wire 的 body 不下发,点开才 /raw。 */
+function DetailBlock({ row }: { row: DetailRow }) {
+  const [open, setOpen] = useState(row.body != null);
+  const [text, setText] = useState<string | null>(row.body);
+  const [error, setError] = useState<string | null>(null);
+
+  const expand = async () => {
+    setOpen(!open);
+    if (text != null) return;
+    try {
+      setText(await api.rawRecord(row.recordId));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Box>
+      <Typography
+        variant="caption"
+        component="span"
+        sx={{ cursor: row.body == null ? 'pointer' : 'default', color: row.body == null ? 'primary.main' : 'text.secondary', userSelect: 'none' }}
+        onClick={row.body == null ? () => void expand() : undefined}
+      >
+        ── {row.role}
+        {row.toolName ? ` · ${row.toolName}` : ''}
+        {row.error ? ' · error' : ''}
+        {row.chars != null ? ` · ${row.chars} 字` : ''}
+        {` · ${hms(row.ts)}`}
+        {row.body == null ? (open ? '  收起 ↑' : '  展开 ↓') : ''}
+      </Typography>
+      {open && text != null && <RawBody text={text} />}
+      {error && <Typography variant="caption" color="error">加载失败:{error}</Typography>}
+    </Box>
+  );
+}
+
 /** 单条消息块(第二列):我/agent 芯片 + model 徽章 + 正文。每轮最多 in+out 两块。 */
 function MessageBlock({ msg }: { msg: TimelineMessage }) {
   const model = msg.role === 'out' ? msg.model : null;
@@ -114,7 +225,7 @@ export function TurnRow({ turn, view }: { turn: TimelineTurn; view: ViewMode }) 
   const hasDetail = turn.messages.some((m) => m.hasDetail);
 
   useEffect(() => {
-    if (!open || detailId == null) return;
+    if (!open || detailId == null || view === 'tools') return;
     let live = true;
     setDetail(null);
     setError(null);
@@ -183,7 +294,8 @@ export function TurnRow({ turn, view }: { turn: TimelineTurn; view: ViewMode }) 
             {open ? '收起细节 ↑' : '展开细节 ↓'}
           </Typography>
         )}
-        {open && (
+        {open && view === 'tools' && detailId != null && <DetailPager entryId={detailId} />}
+        {open && view !== 'tools' && (
           <>
             {error && (
               <Typography variant="caption" color="error">
