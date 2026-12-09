@@ -26,7 +26,9 @@ export function TimelineBoard({
   session?: string;
   turn?: string;
 }) {
-  const [turns, setTurns] = useState<TimelineTurn[]>(initial.turns);
+  // 渲染统一为「新在上、旧在下」:下滚追加更早到下方、上滚插更新到上方才自洽
+  // (API 窗口内是旧→新升序,这里统一 reverse)
+  const [turns, setTurns] = useState<TimelineTurn[]>(() => [...initial.turns].reverse());
   // turns[0](最新一端)距最新轮的偏移;totalTurns 随重查更新
   const [newestOffset, setNewestOffset] = useState(initial.offset);
   const [totalTurns, setTotalTurns] = useState(initial.totalTurns);
@@ -77,12 +79,12 @@ export function TimelineBoard({
         fresh.forEach((t) => seen.current.add(t.turnFile));
         setTotalTurns(res.totalTurns);
         if (dir === 'old') {
-          setTurns((prev) => [...prev, ...fresh]);
+          setTurns((prev) => [...prev, ...[...fresh].reverse()]);
         } else {
           prependPending.current = true;
           prevHeight.current = document.documentElement.scrollHeight;
           setNewestOffset(Math.min(newestOffset, res.offset));
-          setTurns((prev) => [...fresh, ...prev]);
+          setTurns((prev) => [...[...fresh].reverse(), ...prev]);
         }
       } catch (e) {
         setNote(e instanceof Error ? e.message : String(e));
