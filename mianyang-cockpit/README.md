@@ -18,7 +18,8 @@ cd mianyang-cockpit/backend
 
 - 入口点:**http://localhost:8090/api/health**(存活+记录数)
 - API(全部只读,除 label 写操作):
-  - `GET /api/projects` / `GET /api/projects/{project}/sessions` / `GET /api/records/{id}/detail?view=increment|request|tools` —— detail 多带 `view`/`viewBody`/`wireRecordId`,第三列三种视图(缺省 increment = 这次调用新增的对话;request = payload 原文前 4000 字;tools = 该轮全部底层记录)
+  - `GET /api/projects` / `GET /api/projects/{project}/sessions` / `GET /api/records/{id}/detail?view=increment|request` —— detail 多带 `view`/`viewBody`/`wireRecordId`(increment = 这次调用新增的对话;request = payload 原文)
+  - `GET /api/records/{id}/details?offset=&limit=` —— 第三列「工具链」分页(MIANYANG-12):该轮 detail 记录按 (ts,seq) 每页 `limit` 条(缺省 10、上限 50),只给头部 + 非 wire 正文;wire 的 `body` 为 null,点开走 `/raw`。缺 pan 后不再有「把整轮拼成一坨」的 `viewBody`(改前最大一轮 87MB/1.9s,改后 16KB/49ms)
   - `GET /api/projects/{project}/timeline?offset=&limit=&turn=&session=` —— **项目级跨会话时间线,按轮分页**(缺省最新 3 轮);`turn`/`session` 直达定位;响应带 `offset`/`totalTurns`/`hasOlder`/`hasNewer`,轮带自己的 `sessionHash`(重启线画表内)
   - `GET /api/records/{id}/raw` —— 正文原文,`text/plain`(wire 单条可达 2.5MB,超 512KB 已被 recorder 截断)
   - `GET /api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true` —— 默认停在会话最近活动日(不空页),`since` 指定窗口起点,`all=true` 看全量;响应带 `since` 与 `earlierTurns`(窗口之前还有几轮,前端「↑ 再往前看」用)

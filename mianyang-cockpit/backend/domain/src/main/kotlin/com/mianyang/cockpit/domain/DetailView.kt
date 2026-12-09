@@ -4,14 +4,14 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 第三列三种视图的文本投影(设计文档 §3):
- * request = 真正发出去的 payload;increment = 这次调用新加进对话的记录;tools = 该轮全部底层记录。
+ * 第三列视图的文本投影(设计文档 §3):
+ * request = 真正发出去的 payload;increment = 这次调用新加进对话的记录。
+ * tools(整轮全部底层记录)已改成分页列表(MIANYANG-12),由 QueryController.details 逐条发,不在这里拼成一坨。
  * 纯函数,零依赖(ADR-005)。wire 体积大且可能被 recorder 按 512KB 截断,故不解析 JSON,只做原文/记录投影。
  */
 object DetailView {
     const val INCREMENT = "increment"
     const val REQUEST = "request"
-    const val TOOLS = "tools"
 
     /** 行对应的那次模型调用:in 行取该轮第一条 wire,其余取自己之前最后一条。 */
     fun callWire(turn: List<RecordRef>, row: ParsedRecord): RecordRef? = pickWire(ordered(turn), row)
@@ -19,12 +19,8 @@ object DetailView {
     fun render(view: String, row: ParsedRecord, turn: List<RecordRef>): String {
         val records = ordered(turn)
         val wire = pickWire(records, row)
-        val base = when (view) {
-            REQUEST -> request(wire)
-            TOOLS -> tools(records)
-            else -> increment(records, wire)
-        }
-        // skill 等 harness 注入块:中列截走,这里补回(默认/工具链视图;请求视图里本来就含)
+        val base = if (view == REQUEST) request(wire) else increment(records, wire)
+        // skill 等 harness 注入块:中列截走,这里补回(分页视图由调用方把头块放列表之上)
         val injected = injectedOf(row)
         return if (injected == null || view == REQUEST) base
         else "── 我 · harness 注入(${injected.length} 字)\n\n$injected\n\n$base"
@@ -33,7 +29,7 @@ object DetailView {
     /** 用户消息里所有 <skill …>…</skill> 注入块(原文);没有则 null。 */
     private val SKILL_BLOCK = Regex("(?s)<skill\\b.*?</skill>")
 
-    private fun injectedOf(row: ParsedRecord): String? {
+    fun injectedOf(row: ParsedRecord): String? {
         if (row.role != "in" || row.tier != "overview") return null
         val blocks = SKILL_BLOCK.findAll(row.body).map { it.value }.toList()
         return if (blocks.isEmpty()) null else blocks.joinToString("\n\n")
@@ -69,12 +65,7 @@ object DetailView {
         return if (slice.isEmpty()) "（没有新增对话:这次请求只带上 system 与之前的历史）" else join(slice)
     }
 
-    private fun tools(records: List<RecordRef>): String {
-        val slice = records.filter { it.record.tier == "detail" }
-        return if (slice.isEmpty()) "（这一轮没有底层记录）" else join(slice)
-    }
-
-    /** 每条记录一段:标题行 + 正文全文。任何视图都不做替换/折叠。 */
+    /** 每条记录一段:标题行 + 正文全文。increment 用;整轮全文走 /details 分页。 */
     private fun join(records: List<RecordRef>): String {
         val sb = StringBuilder()
         for (r in records) {

@@ -123,8 +123,21 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
             rowMapper, sessionHash, turnKey, "$turnKey.md",
         )
 
-    fun sessionRecords(sessionHash: String): List<RecordRef> {
-        val refs = jdbc.query("SELECT * FROM records WHERE session_hash = ? ORDER BY seq", rowMapper, sessionHash)
+    /** 一轮 detail 记录的一页(第三列分页):按 (ts, seq) 排,与 DetailView 的轮内顺序一致;返回本页记录与总数。 */
+    fun turnDetailPage(sessionHash: String, turnKey: String, offset: Int, limit: Int): Pair<List<RecordRef>, Int> {
+        val total = jdbc.queryForObject(
+            "SELECT count(*) FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) AND tier = 'detail'",
+            Int::class.java, sessionHash, turnKey, "$turnKey.md",
+        )!!
+        val refs = jdbc.query(
+            """SELECT * FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) AND tier = 'detail'
+               ORDER BY ts, seq LIMIT ? OFFSET ?""".trimIndent(),
+            rowMapper, sessionHash, turnKey, "$turnKey.md", limit, offset,
+        )
+        return refs to total
+    }
+
+    fun sessionRecords(sessionHash: String): List<RecordRef> {        val refs = jdbc.query("SELECT * FROM records WHERE session_hash = ? ORDER BY seq", rowMapper, sessionHash)
         val labels = labelsFor(jdbc, refs.map { it.id })
         return refs.map { it.copy(labels = labels[it.id].orEmpty()) }
     }

@@ -67,7 +67,7 @@ class QueryController(private val repo: RecordRepository) {
         return TimelineAssembler.assemble(refs, window)
     }
 
-    /** 单条详情,时间线默认不载,点开才取。view 选第三列视图:increment(默认)/request/tools。 */
+    /** 单条详情,时间线默认不载,点开才取。view 选第三列视图:increment(默认)/request。 */
     @GetMapping("/api/records/{id}/detail")
     fun detail(
         @PathVariable id: Long,
@@ -108,6 +108,44 @@ class QueryController(private val repo: RecordRepository) {
     fun raw(@PathVariable id: Long): String =
         repo.findById(id)?.record?.body
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
+
+    /**
+     * 第三列「工具链」分页(MIANYANG-12):一轮 detail 记录按 (ts, seq) 每页 limit 条。
+     * 只发头部 + 非 wire 正文;wire 单条可达 512KB,点开才走 /raw。
+     */
+    @GetMapping("/api/records/{id}/details")
+    fun details(
+        @PathVariable id: Long,
+        @RequestParam(defaultValue = "0") offset: Int,
+        @RequestParam(defaultValue = "10") limit: Int,
+    ): TurnDetails {
+        val ref: RecordRef = repo.findById(id)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
+        val r = ref.record
+        val turnKey = TimelineAssembler.turnKey(r)
+        val off = offset.coerceAtLeast(0)
+        val (page, total) = repo.turnDetailPage(r.sessionHash, turnKey, off, limit.coerceIn(1, 50))
+        return TurnDetails(
+            recordId = id,
+            turnFile = turnKey,
+            injected = DetailView.injectedOf(r),
+            records = page.map { ref ->
+                val rec = ref.record
+                DetailRow(
+                    recordId = ref.id,
+                    role = rec.role,
+                    toolName = rec.toolName,
+                    ts = rec.ts,
+                    chars = rec.chars,
+                    error = rec.isError,
+                    body = rec.body.takeUnless { rec.role == "wire" || it.isEmpty() },
+                )
+            },
+            offset = off,
+            total = total,
+            hasMore = off + page.size < total,
+        )
+    }
 }
 
 data class RecordDetail(
@@ -133,4 +171,24 @@ data class RecordDetail(
     val viewBody: String = "",
     val wireRecordId: Long? = null,
     val labels: List<String> = emptyList(),
+)
+/** 第三列「工具链」一页(MIANYANG-12):records 里 wire 的 body 为 null,点开走 /raw。 */
+data class TurnDetails(
+    val recordId: Long,
+    val turnFile: String,
+    val injected: String?,
+    val records: List<DetailRow>,
+    val offset: Int,
+    val total: Int,
+    val hasMore: Boolean,
+)
+
+data class DetailRow(
+    val recordId: Long,
+    val role: String,
+    val toolName: String?,
+    val ts: String,
+    val chars: Long?,
+    val error: Boolean?,
+    val body: String?,
 )

@@ -20,8 +20,17 @@ export type SessionTimeline = {
   since: string | null; earlierTurns: number;
   offset: number; totalTurns: number; hasOlder: boolean; hasNewer: boolean;
 };
-/** 第三列视图:increment = 这次调用新增的对话(默认),request = 发出去的 payload,tools = 该轮全部底层记录。 */
+/** 第三列视图:increment = 这次调用新增的对话,request = 发出去的 payload,tools = 该轮全部底层记录(分页)。 */
 export type ViewMode = 'increment' | 'request' | 'tools';
+/** 第三列「工具链」一页:wire 的 body 为 null,点开走 /raw(MIANYANG-12)。 */
+export type DetailRow = {
+  recordId: number; role: string; toolName: string | null; ts: string;
+  chars: number | null; error: boolean | null; body: string | null;
+};
+export type TurnDetails = {
+  recordId: number; turnFile: string; injected: string | null;
+  records: DetailRow[]; offset: number; total: number; hasMore: boolean;
+};
 export type RecordDetail = {
   recordId: number; fileName: string; ts: string; seq: number; role: string; tier: string;
   model: string | null; provider: string | null; toolName: string | null; error: boolean | null;
@@ -91,6 +100,13 @@ export const api = {
   },
   detail: (id: number, view: ViewMode = 'increment') =>
     get<RecordDetail>(`/api/records/${id}/detail?view=${view}`),
+  turnDetails: (id: number, offset = 0, limit = 10) =>
+    get<TurnDetails>(`/api/records/${id}/details?offset=${offset}&limit=${limit}`),
+  rawRecord: async (id: number) => {
+    const res = await fetch(`${API_BASE}/api/records/${id}/raw`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText} — /api/records/${id}/raw`);
+    return res.text();
+  },
   search: (p: SearchParams) =>
     get<SearchResponse>(
       '/api/search?' +

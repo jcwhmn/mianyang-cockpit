@@ -146,7 +146,7 @@ class QueryIntegrationTest {
     }
 
     @Test
-    fun `third column views render increment by default, request shows the payload, tools lists the turn`() {
+    fun `third column views render increment by default, request shows the payload`() {
         ingest.run()
         val id = jdbc.queryForObject(
             "SELECT id FROM records WHERE role = 'out' AND tier = 'overview'",
@@ -161,14 +161,61 @@ class QueryIntegrationTest {
         assertTrue("\"model\": \"glm-5.3-flash\"" in (req["viewBody"] as String))
         assertNotNull(req["wireRecordId"])
 
-        val tools = get("/api/records/$id/detail?view=tools")["viewBody"] as String
-        assertTrue("── tool · bash" in tools)
-        assertTrue("── wire" in tools)
-        assertTrue("Switched to branch" in tools)
-        assertTrue("messages" in tools) // wire 原文也原样输出
-
         val raw = rest.getForObject("http://localhost:$port/api/records/${req["wireRecordId"]}/raw", String::class.java)!!
         assertTrue("messages" in raw)
+    }
+
+    @Test
+    fun `tools view pages the turn and withholds wire bodies`() {
+        ingest.run()
+        val id = jdbc.queryForObject(
+            "SELECT id FROM records WHERE role = 'out' AND tier = 'overview'",
+            Long::class.java,
+        )!!
+        val total = jdbc.queryForObject("SELECT count(*) FROM records WHERE tier = 'detail'", Int::class.java)!!
+
+        val page = get("/api/records/$id/details?limit=2")
+        assertEquals(0, (page["offset"] as Number).toInt())
+        assertEquals(total, (page["total"] as Number).toInt())
+        assertEquals(true, page["hasMore"])
+        @Suppress("UNCHECKED_CAST")
+        val rows = page["records"] as List<Map<String, Any?>>
+        assertEquals(2, rows.size)
+        // 轮内顺序 = (ts, seq) 升序,与 DetailView 一致
+        assertTrue((rows[0]["ts"] as String) <= (rows[1]["ts"] as String))
+        // wire 只给头部,正文留给 /raw;其余记录内联正文
+        rows.filter { it["role"] == "wire" }.forEach { assertEquals(null, it["body"]) }
+        rows.filter { it["role"] != "wire" }.forEach { assertNotNull(it["body"]) }
+
+        // 逐页翻完:不重不漏,覆盖整轮
+        var off = 0
+        val seen = mutableListOf<Number>()
+        while (true) {
+            val p = get("/api/records/$id/details?offset=$off&limit=2")
+            @Suppress("UNCHECKED_CAST")
+            val rs = p["records"] as List<Map<String, Any?>>
+            seen += rs.map { it["recordId"] as Number }
+            off += rs.size
+            if (p["hasMore"] != true) break
+        }
+        assertEquals(total, seen.size)
+        assertEquals(seen.distinct().size, seen.size)
+
+        // 越界 offset:空页,不报错
+        val far = get("/api/records/$id/details?offset=9999")
+        assertEquals(0, (far["records"] as List<*>).size)
+        assertEquals(false, far["hasMore"])
+        assertEquals(total, (far["total"] as Number).toInt())
+
+        // limit 上限 50
+        val capped = get("/api/records/$id/details?limit=999")
+        assertTrue((capped["records"] as List<*>).size <= 50)
+
+        // 入口记录不存在 → 404
+        val code = runCatching {
+            rest.getForEntity("http://localhost:$port/api/records/999999/details", Map::class.java).statusCode
+        }.exceptionOrNull().let { (it as? org.springframework.web.client.HttpStatusCodeException)?.statusCode }
+        assertEquals(404, code?.value())
     }
 
     private fun get(path: String): Map<String, Any?> =
