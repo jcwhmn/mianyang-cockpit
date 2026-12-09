@@ -12,7 +12,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 账本现状
 
-- MIANYANG-1…8 全 **Done**。8 = W6 时间线可用性(细节列 + 起始时间/向前翻页),含 4 次布局返工的 PR #6/#7/#8/#9/#10/#11。
+- MIANYANG-1…9 全 **Done**。9(PR #16)= 中列只 in/out + 每页轮数下拉(3/5/10,`?limit=`)+「⇱ 最新」;废 PR #13 口径(旧「轮内除 wire/sys 全成行」作废)。
 - 待建票:第三列视图(增量/请求/工具链 + `?view=` 开关)**已完成并合入(PR #12 / `b8cd142`)**;yangzhou 里没建这条票(建票归人)—拍板是否补建与补挂迭代。
 - Release「原型 v0.1」**仍 open**(用户 2026-12-09 明确:先不要结束 release)。
 - **Sprint 1 仍是 planned(未激活)**——这是他看到"看板空了"的直接原因;激活与否属排期决定,未动。
@@ -36,7 +36,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - 第二/三列之间是**列边界分割线**(第三列 `borderLeft` + `alignSelf: stretch`,收起时也是同宽空列,位置恒定)。
 - 顶部控件(左→右):起始时间(今天/昨天/日期/定位/全部)· **刷新**(整页 `location.reload()`,展开会收起、滚动位置由浏览器恢复;不能用普通 `<a>`,同页不同查询参数会被客户端路由接管成软导航)· 第三列视图开关(增量/请求/工具链,`?view=`,缺省增量)。
 - 第三列高度随行拉伸:`display:flex` 列、内部 `height:100%`、`pre` `flex: 1 1 auto; minHeight: 96`,**无 maxHeight/竖向滚动条**。
-- 中列有多少显示多少(PR #13,用户 2026-12-09 拍板):轮内除 wire/sys 外全部成行——`out detail`=「agent · 工具调用」、`tool`=「tool · 工具名」,detail 行正文截断 2000 字;正在跑的轮不用等最终回复。代价:长工具轮页面很长(实测 6 轮约 17 万 px 高)。
+- **中列 = 主对话,只认 in/out**(MIANYANG-9 定稿):轮 = 1 in + 1/0 out(overview),detail/tool/wire/sys 一律不进中列,展开细节走第三列;中列每行最多 in+out 两行。时间线窗口一次 1~10 轮(下拉可选)。
 - 本地时间口径(PR #13):前端展示与「今天/昨天」全按本机时区(`todayYmd` 修了 `toISOString` 的 0–8 点错位);第三列视图时间戳后端转本机时区;**库内继续存 UTC,不迁移**。
 - **进行中的轮之前“看不到新信息”不是故障**:recorder 只在模型说完整段话时写 out overview;现在工具循环也成行,但每行的「展开细节」仍只对该轮内记录有效。
 - 代码在 `mianyang-cockpit/frontend/components/timeline/TimelineRow.tsx`(`GRID` 常量 + `TimelineRow`/`TurnSummary`/`RestartDivider`)。
@@ -59,7 +59,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - **label 改名走 `PUT /api/labels/{id}`**(不用 PATCH:默认 RestTemplate 的 JDK 客户端不支持 PATCH);改名按 id 自动级联。`标整轮` 会覆盖该轮 wire/tool/sys 记录。
 - **时间线窗口**:`/api/sessions/{hash}/timeline?since=YYYY-MM-DD&all=true`,默认 `since` = 会话最近活动日(本机时区);响应带 `since`/`earlierTurns`,前端首尾「↑ 再往前看」。
 - **RestTemplate 会把已 %-编码的中文再编一次** → 测试里直接传中文。
-- **重启前端后必须确认真的起来了**:`.next` 是 `output: standalone`,旧进程占 3100 时新进程只会在 `/tmp/next.log` 里报 `EADDRINUSE`,页面仍是旧构建(本轮踩过,排查了半轮)。检查:`Get-NetTCPConnection -LocalPort 3100 -State Listen` 的 PID == 新起的 PID,或看 `next.log`。
+- **重启前端后必须确认真的起来了**,后端同理:`.next` 是 `output: standalone`,旧进程占 3100 时新进程只会在 `/tmp/next.log` 里报 `EADDRINUSE`,页面仍是旧构建(本轮踩过);**8090 后端也会踩**(MIANYANG-9 合入后页面仍旧乱,就是 8090 上残留旧 bootRun 进程,新起的静默失败)。检查两个端口 `Get-NetTCPConnection -State Listen` 的 PID 是否是新起的,或看 `/tmp/next.log`、`/tmp/backend.log`。
 - 测试纪律:Kotlin 必须 2.4.21;`GRADLE_USER_HOME=F:\repo\gradle`;任何 `@SpringBootTest` 必须把 `mianyang.record-dir` 指到临时目录(曾把生产记录搬空)。
 - **github 网络抖动频繁**:`git push/fetch` 报 `Connection was reset`,重试 2–5 次即成功;`gh pr merge` 失败也可能**实际已合并**,重试前先看 PR 状态(`gh pr view`),别重复建 PR。
 
@@ -71,9 +71,9 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 下一步
 
-1. **进行中(PR #14 已合,用户 2026-12-09 改向)**:首页选项目直达跨会话时间线表,按轮分页每页 3 轮;`← 更早`/`更新 →`(最新页点击即重查库,不用 SSE);session/对话下拉直达;重启线画表内;会话列表页已废。已实测(页高 94 万→2 万 px,分页/直达/重启线均验)。
+1. **已完成(PR #16,MIANYANG-9 Done)**:中列只 in/out;每页轮数 3/5/10 下拉;⇱ 最新。真实数据实测过(中列芯片仅 我/agent/模型,tools 视图展开正常)。
 2. 待拍板:Release 关闭 / 新里程碑 / Sprint 1 激活。
-3. backlog:搜索分页(现 limit 200 无 offset)、时间线**按轮**分页(现按日期窗口,单日超大会话会一次渲染全部)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
+3. backlog:搜索分页(现 limit 200 无 offset)、SSE 自动刷新、e2e 覆盖搜索/统计页、code-review 整体过一遍。
 
 ## 工作约定(全局 AGENTS.md 之外)
 

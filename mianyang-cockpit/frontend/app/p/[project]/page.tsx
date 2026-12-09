@@ -112,7 +112,21 @@ export default async function ProjectTimelinePage({
         {project} · 第 {pageTo}–{pageFrom} 轮 / 共 {tl.totalTurns} 轮
       </Typography>
 
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          mb: 1,
+          // 吸顶:滚内容时工具栏(更新/翻页/视图开关)始终可见
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+          bgcolor: 'background.paper',
+          py: 1,
+        }}
+      >
         {/* 到最新页时「更新 →」就是重新读库:有新轮即拉出(不用 SSE) */}
         {tl.hasOlder && (
           <Link href={href({ offset: tl.offset + tl.turns.length })} style={{ fontSize: 13 }}>← 更早</Link>
