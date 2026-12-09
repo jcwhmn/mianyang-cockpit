@@ -35,6 +35,17 @@ class DetailViewTest {
     private val outRow = turn[6].record
 
     @Test
+    fun `skill injection shows up in the third column increment view`() {
+        val withSkill = record(9, 0, "in", "overview", "2026-12-08T04:30:00Z", body = "接续 handoff\n\n<skill name=\"handoff\">SKILLBODY")
+        val text = DetailView.render(DetailView.INCREMENT, withSkill, turn)
+        assertTrue("── 我 · harness 注入" in text)
+        assertTrue("SKILLBODY" in text)
+        // 请求视图不再重复头部(payload 里本来就有)
+        val req = DetailView.render(DetailView.REQUEST, withSkill, turn)
+        assertFalse("harness 注入" in req)
+    }
+
+    @Test
     fun `callWire pairs in-row with the first wire and out-row with the last one`() {
         assertEquals(3L, DetailView.callWire(turn, inRow)?.id)
         assertEquals(6L, DetailView.callWire(turn, outRow)?.id)

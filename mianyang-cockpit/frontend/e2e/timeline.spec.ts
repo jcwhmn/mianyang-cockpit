@@ -15,6 +15,6 @@ test('project → timeline (cross-session table) renders three columns', async (
   await expect(page.getByRole('heading', { name: /轮/ })).toBeVisible();
   // 时间线左列只到时:分;工具栏有 session/对话下拉
   await expect(page.locator('text=/^\\d{2}:\\d{2}$/').first()).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('session…')).toBeVisible();
-  await expect(page.getByText('对话…')).toBeVisible();
+  await expect(page.getByText('session…', { exact: true })).toBeVisible();
+  await expect(page.getByText('对话…', { exact: true })).toBeVisible();
 });

@@ -23,11 +23,22 @@ object DetailView {
     fun render(view: String, row: ParsedRecord, turn: List<RecordRef>): String {
         val records = ordered(turn)
         val wire = pickWire(records, row)
-        return when (view) {
+        val base = when (view) {
             REQUEST -> request(wire)
             TOOLS -> tools(records)
             else -> increment(records, wire)
         }
+        // skill 等 harness 注入块:中列截走,这里补回(默认/工具链视图;请求视图里本来就含)
+        val injected = injectedOf(row)
+        return if (injected == null || view == REQUEST) base
+        else "── 我 · harness 注入(${injected.length} 字)\n\n${cap(injected, BODY_CAP)}\n\n$base"
+    }
+
+    /** 用户消息里 <skill 起的注入块;没有则 null。 */
+    private fun injectedOf(row: ParsedRecord): String? {
+        if (row.role != "in" || row.tier != "overview") return null
+        val i = row.body.indexOf("<skill")
+        return if (i > 0) row.body.substring(i) else null
     }
 
     /** 轮内按 (ts, seq) 排;ts 是 ISO 串,可直接比较。 */

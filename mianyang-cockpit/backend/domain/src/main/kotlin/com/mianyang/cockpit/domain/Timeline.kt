@@ -94,7 +94,7 @@ object TimelineAssembler {
                                 ts = m.record.ts,
                                 role = m.record.role,
                                 tier = m.record.tier,
-                                body = if (m.record.tier == "detail") capBody(m.record.body) else m.record.body,
+                                body = if (m.record.tier == "detail") capBody(m.record.body) else userText(m.record),
                                 chars = m.record.chars,
                                 model = m.record.model,
                                 modelChanged = modelChanged[m.id] == true,
@@ -138,6 +138,17 @@ object TimelineAssembler {
     private fun capBody(body: String): String =
         if (body.length <= DETAIL_BODY_CAP) body
         else body.take(DETAIL_BODY_CAP) + "\n…… 本条 ${body.length} 字,完整内容点「展开细节」"
+
+    /**
+     * 用户消息中列只显示真正打字的文字:skill 等 harness 注入块(<skill …)不是对话,
+     * 截到第三列(DetailView 增量视图展示)。agent 回复不截。
+     */
+    private fun userText(r: ParsedRecord): String {
+        if (r.role != "in") return r.body
+        val i = r.body.indexOf("<skill")
+        if (i <= 0) return r.body
+        return r.body.take(i).trimEnd() + "\n\n…… harness 注入 ${r.body.length - i} 字,见第三列"
+    }
 
     /**
      * 分组键(去 .md 后缀,与 frontmatter 的 turn 口径一致)。
