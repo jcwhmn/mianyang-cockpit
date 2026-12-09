@@ -38,14 +38,14 @@ class TimelineAssemblerTest {
     )
 
     @Test
-    fun `groups by turn, shows tool loop rows too, counts detail`() {
+    fun `groups by turn, middle column only has in and out, counts detail`() {
         val tl = TimelineAssembler.assemble(twoTurns)
 
         assertEquals(2, tl.turns.size)
         val (t1, t2) = tl.turns
         assertEquals("in-1", t1.turnFile)
-        assertEquals(listOf("in", "out", "tool", "tool"), t1.messages.map { it.role })
-        assertTrue(t1.messages.subList(2, 4).all { it.tier == "detail" })
+        // MIANYANG-9:tool/detail 不进中列,每轮最多 in+out 两行
+        assertEquals(listOf("in", "out"), t1.messages.map { it.role })
         assertEquals(2, t1.summary.tools)
         assertEquals(0.1, t1.summary.cost)
         assertEquals(listOf("m1"), t1.summary.models)
@@ -58,18 +58,17 @@ class TimelineAssemblerTest {
     }
 
     @Test
-    fun `wire and sys stay out of the middle column, detail bodies are capped`() {
+    fun `only overview in and out stay in the middle column`() {
         val refs = listOf(
             RecordRef(1, record(1, 1, "in", "overview", "t1", turn1)),
             RecordRef(2, record(2, 2, "sys", "detail", "t2", turn1)),
             RecordRef(3, record(3, 3, "wire", "detail", "t3", turn1)),
             RecordRef(4, record(4, 4, "tool", "detail", "t4", turn1, body = "x".repeat(5000))),
             RecordRef(5, record(5, 5, "out", "overview", "t5", turn1)),
+            RecordRef(6, record(6, 6, "out", "detail", "t6", turn1)),
         )
         val msgs = TimelineAssembler.assemble(refs).turns.single().messages
-        assertEquals(listOf("in", "tool", "out"), msgs.map { it.role })
-        assertTrue(msgs[1].body.length < 5000)
-        assertTrue("完整内容" in msgs[1].body)
+        assertEquals(listOf("in", "out"), msgs.map { it.role })
     }
 
     @Test

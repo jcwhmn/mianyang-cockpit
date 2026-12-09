@@ -85,7 +85,7 @@ class QueryIntegrationTest {
     }
 
     @Test
-    fun `timeline shows the whole turn incl tool loop, detail flagged`() {
+    fun `timeline turn middle column has only in and out, tool loop detail flagged`() {
         ingest.run()
         val tl = rest.getForObject("http://localhost:$port/api/sessions/a6a1a0c3/timeline", Map::class.java)!!
         @Suppress("UNCHECKED_CAST")
@@ -94,14 +94,14 @@ class QueryIntegrationTest {
         val turn = turns.first()
         @Suppress("UNCHECKED_CAST")
         val messages = turn["messages"] as List<Map<String, Any?>>
-        assertEquals(setOf("in", "out", "tool"), messages.map { it["role"] }.toSet())
-        assertTrue(messages.any { it["role"] == "tool" && it["tier"] == "detail" && it["toolName"] == "bash" })
+        // MIANYANG-9:中列只认 in/out,工具循环不留行,但 hasDetail 仍标出、summary 仍计数
+        assertEquals(setOf("in", "out"), messages.map { it["role"] }.toSet())
         assertTrue(messages.all { it["hasDetail"] == true })
         @Suppress("UNCHECKED_CAST")
         val summary = turn["summary"] as Map<String, Any?>
         assertEquals(1, (summary["tools"] as Number).toInt())
         assertEquals(listOf("glm-5.3-flash"), summary["models"])
-        // 最终回复(toolUse 循环结束后的那段话)与工具结果都在中列
+        // 最终回复(toolUse 循环结束后的那段话)在中列
         assertTrue(messages.any { (it["body"] as String).contains("fun main") })
         assertTrue((messages.last()["body"] as String).isNotEmpty())
     }

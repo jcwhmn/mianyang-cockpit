@@ -30,7 +30,9 @@ export default async function ProjectTimelinePage({
     return Number.isFinite(n) && n > 0 ? n : undefined;
   };
   const offset = num('offset');
-  const limit = num('limit');
+  // 每页轮数:用户可选 3/5/10,缺省 3(后端 cap 1..50)
+  const limitRaw = num('limit');
+  const limit = limitRaw && [3, 5, 10].includes(limitRaw) ? limitRaw : 3;
   const turn = one('turn') || undefined;
   const session = one('session') || undefined;
 
@@ -39,8 +41,7 @@ export default async function ProjectTimelinePage({
   let error: string | null = null;
   try {
     [tl, sessions] = await Promise.all([
-      api.projectTimeline(project, { offset, limit, turn, session }),
-      api.sessions(project),
+      api.projectTimeline(project, { offset, limit, turn, session }),      api.sessions(project),
     ]);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
@@ -63,9 +64,9 @@ export default async function ProjectTimelinePage({
 
   const rows = rowsWithDateHeaders(tl.turns);
   const base = `/p/${project}`;
-  /** 窗口链接:换 offset/定位参数,保留当前视图。 */
-  const href = (o: { offset?: number; turn?: string; session?: string; view?: string }) => {
-    const q = new URLSearchParams({ view: o.view ?? view });
+  /** 窗口链接:换 offset/定位参数,保留当前视图与每页轮数。 */
+  const href = (o: { offset?: number; turn?: string; session?: string; view?: string; limit?: number }) => {
+    const q = new URLSearchParams({ view: o.view ?? view, limit: String(o.limit ?? limit) });
     if (o.offset) q.set('offset', String(o.offset));
     else if (o.turn) q.set('turn', o.turn);
     else if (o.session) q.set('session', o.session);
@@ -123,6 +124,22 @@ export default async function ProjectTimelinePage({
           <Typography variant="caption" color="text.secondary">(已是最新;点「更新 →」重查库)</Typography>
         )}
         <ReloadButton />
+        {/* 每页轮数:切了之后回最新页(offset 不保留,窗口大小变了页边界也变) */}
+        <Typography variant="caption" color="text.secondary">每页:</Typography>
+        {[3, 5, 10].map((n) => (
+          <Link
+            key={n}
+            href={href({ limit: n })}
+            style={{ fontSize: 13, fontWeight: n === limit ? 700 : 400, textDecoration: n === limit ? 'none' : 'underline' }}
+          >
+            {n}
+          </Link>
+        ))}
+        {tl.offset > 0 && (
+          <Link href={href({})} style={{ fontSize: 13 }}>
+            ⇱ 最新
+          </Link>
+        )}
         <Typography variant="caption" color="text.secondary">第三列:</Typography>
         {VIEWS.map(({ v, label }) => (
           <Link
