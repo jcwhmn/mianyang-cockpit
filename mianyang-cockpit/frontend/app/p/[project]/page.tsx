@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { Alert, Box, Container, Divider, Paper, Stack, Typography } from '@mui/material';
 import { api, type SessionTimeline, type SessionSummary } from '@/lib/api';
-import { rowsWithDateHeaders, weekday, ymd, hhmm } from '@/lib/time';
-import { RestartDivider, TimelineRow, TurnSummary } from '@/components/timeline/TimelineRow';
+import { weekday, ymd, hhmm } from '@/lib/time';
+import { RestartDivider, TurnRow, TurnSummary } from '@/components/timeline/TimelineRow';
 import { ReloadButton } from '@/components/ReloadButton';
 import { JumpSelect } from '@/components/JumpSelect';
 
@@ -62,7 +62,6 @@ export default async function ProjectTimelinePage({
     );
   }
 
-  const rows = rowsWithDateHeaders(tl.turns);
   const base = `/p/${project}`;
   /** 窗口链接:换 offset/定位参数,保留当前视图与每页轮数。 */
   const href = (o: { offset?: number; turn?: string; session?: string; view?: string; limit?: number }) => {
@@ -78,17 +77,16 @@ export default async function ProjectTimelinePage({
     { v: 'tools', label: '工具链' },
   ];
 
-  // session 边界:轮的 sessionHash 与上一轮不同 → 画重启线(按行 key 标记)
-  const sessionOf = (turnIndex: number) => tl.turns[turnIndex].sessionHash;
-  const sessionStartRows = new Set<string>();
-  rows.forEach((row, i) => {
-    if (
-      row.kind === 'msg' &&
-      row.msgIndex === 0 &&
-      (row.turnIndex === 0 || sessionOf(row.turnIndex) !== sessionOf(row.turnIndex - 1))
-    ) {
-      sessionStartRows.add(row.key);
-    }
+  // 逐轮渲染:跨日插日期行,session 变化插重启线,每轮一行(TurnRow)
+  let lastDate = '';
+  let lastSession = '';
+  const turnRows = tl.turns.map((t, turnIndex) => {
+    const date = ymd(t.startedAt);
+    const newDate = date !== lastDate;
+    const newSession = turnIndex === 0 || t.sessionHash !== lastSession;
+    lastDate = date;
+    lastSession = t.sessionHash;
+    return { turnIndex, date, newDate, newSession, turn: t };
   });
   const sessionOptions = sessions.map((s) => ({
     value: s.sessionHash,
@@ -172,29 +170,26 @@ export default async function ProjectTimelinePage({
 
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Stack spacing={0}>
-          {rows.map((row) =>
-            row.kind === 'date' ? (
-              <Box key={row.key} sx={{ pt: 2, pb: 1 }}>
-                <Typography variant="subtitle2" color="text.secondary">
-                  {row.date} {weekday(tl.startedAt)}
-                </Typography>
-                <Divider />
-              </Box>
-            ) : (
-              <Box key={row.key}>
-                {sessionStartRows.has(row.key) && (
-                  <RestartDivider
-                    at={`${ymd(tl.turns[row.turnIndex].startedAt)} ${hhmm(tl.turns[row.turnIndex].startedAt)}`}
-                    source={tl.turns[row.turnIndex].summary.models[0]}
-                  />
-                )}
-                <TimelineRow msg={tl.turns[row.turnIndex].messages[row.msgIndex]} view={view} />
-                {row.msgIndex === tl.turns[row.turnIndex].messages.length - 1 && (
-                  <TurnSummary turn={tl.turns[row.turnIndex]} />
-                )}
-              </Box>
-            ),
-          )}
+          {turnRows.map(({ turnIndex, date, newDate, newSession, turn }) => (
+            <Box key={turn.turnFile}>
+              {newDate && (
+                <Box sx={{ pt: 2, pb: 1 }}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    {date} {weekday(turn.startedAt)}
+                  </Typography>
+                  <Divider />
+                </Box>
+              )}
+              {newSession && (
+                <RestartDivider
+                  at={`${ymd(turn.startedAt)} ${hhmm(turn.startedAt)}`}
+                  source={turn.summary.models[0]}
+                />
+              )}
+              <TurnRow turn={turn} view={view} />
+              <TurnSummary turn={turn} />
+            </Box>
+          ))}
         </Stack>
       </Paper>
     </Container>
