@@ -47,6 +47,26 @@ function TurnLabelMenu({ turn, onDone }: { turn: TimelineTurn; onDone: () => voi
   );
 }
 
+/** 第三列正文:小于 200k 用 pre(随行拉伸、排版好);超大文本(可达 10MB)用只读 textarea + 内部滚动——内容一字不改,只换渲染器。 */
+function RawBody({ text }: { text: string }) {
+  const big = text.length > 200_000;
+  const base = {
+    m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50', border: 'none',
+    fontSize: 12, fontFamily: 'monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+    width: '100%',
+  } as const;
+  return big ? (
+    <Box
+      component="textarea"
+      readOnly
+      value={text}
+      sx={{ ...base, height: '70vh', resize: 'vertical', overflow: 'auto' }}
+    />
+  ) : (
+    <Box component="pre" sx={{ ...base, flex: '1 1 auto', minHeight: 96, overflowX: 'auto' }}>{text}</Box>
+  );
+}
+
 /** 单条消息块(第二列):我/agent 芯片 + model 徽章 + 正文。每轮最多 in+out 两块。 */
 function MessageBlock({ msg }: { msg: TimelineMessage }) {
   const model = msg.role === 'out' ? msg.model : null;
@@ -182,16 +202,7 @@ export function TurnRow({ turn, view }: { turn: TimelineTurn; view: ViewMode }) 
                   {detail.cost != null && <Chip size="small" label={`$${detail.cost}`} />}
                   {detail.chars != null && <Chip size="small" label={`${detail.chars} 字`} />}
                 </Stack>
-                <Box
-                  component="pre"
-                  sx={{
-                    m: 0, p: 1.5, borderRadius: 1, bgcolor: 'grey.50',
-                    fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                    flex: '1 1 auto', minHeight: 96,
-                  }}
-                >
-                  {detail.viewBody}
-                </Box>
+                <RawBody text={detail.viewBody} />
                 {detail.view === 'request' && detail.wireRecordId != null && (
                   <Link
                     href={`${API_BASE}/api/records/${detail.wireRecordId}/raw`}

@@ -76,12 +76,12 @@ class DetailViewTest {
     }
 
     @Test
-    fun `tools lists every detail record and keeps wire as a header only`() {
+    fun `tools lists every detail record with full bodies, wire included`() {
         val text = DetailView.render(DetailView.TOOLS, outRow, turn)
         listOf("sys", "out", "tool · bash", "wire").forEach { assertTrue(it in text, "missing $it") }
         assertTrue("工具结果" in text)
         assertTrue("系统提示" in text)
-        assertFalse("WIRE-TWO" in text)
+        assertTrue("WIRE-TWO" in text) // wire 原文原样,不再折叠成标题行
         assertFalse("最终回复" in text)
     }
 

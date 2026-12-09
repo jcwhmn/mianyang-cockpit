@@ -20,7 +20,8 @@ export default async function ProjectTimelinePage({
     const v = raw[k];
     return (Array.isArray(v) ? v[0] : v) ?? '';
   };
-  const view = (['increment', 'request', 'tools'] as const).find((v) => v === one('view')) ?? 'increment';
+  // 默认「工具链」:整轮底层记录原文全出(含 wire = agent↔model 原始会话),不做增量/折叠处理
+  const view = (['increment', 'request', 'tools'] as const).find((v) => v === one('view')) ?? 'tools';
   const num = (k: string) => {
     const n = Number(one(k));
     return Number.isFinite(n) && n > 0 ? n : undefined;

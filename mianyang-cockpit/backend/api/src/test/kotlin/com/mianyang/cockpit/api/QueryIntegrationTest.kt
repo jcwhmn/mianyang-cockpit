@@ -165,7 +165,7 @@ class QueryIntegrationTest {
         assertTrue("── tool · bash" in tools)
         assertTrue("── wire" in tools)
         assertTrue("Switched to branch" in tools)
-        assertTrue("messages" !in tools) // wire 只留标题,原文不进「工具链」
+        assertTrue("messages" in tools) // wire 原文也原样输出
 
         val raw = rest.getForObject("http://localhost:$port/api/records/${req["wireRecordId"]}/raw", String::class.java)!!
         assertTrue("messages" in raw)
