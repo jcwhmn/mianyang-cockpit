@@ -20,9 +20,10 @@ export function shiftDay(date: string, days: number): string {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 }
 
-/** 本地今天的 YYYY-MM-DD。 */
+/** 本地今天的 YYYY-MM-DD。不能用 toISOString()(UTC),否则 0–8 点会指到昨天。 */
 export function todayYmd(): string {
-  return ymd(new Date().toISOString());
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function pad(n: number): string {

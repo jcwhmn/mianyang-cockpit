@@ -15,12 +15,13 @@ class TimelineAssemblerTest {
         cost: Double? = null,
         model: String? = null,
         fileName: String = "$role-$id.md",
+        body: String = "body-$id",
     ) = ParsedRecord(
         fileName = fileName, sessionHash = "a6a1a0c3", project = "demo", cwd = null, ts = ts, seq = seq,
         role = role, tier = tier, parent = null, turn = turn, source = null, provider = null, model = model,
         stopReason = null, tokensIn = null, tokensOut = null, tokensJson = null, cost = cost,
         thinkingLevel = null, toolName = null, toolCallId = null, isError = null, images = null,
-        chars = 1, contentHash = null, extraJson = null, body = "body-$id",
+        chars = 1, contentHash = null, extraJson = null, body = body,
     )
 
     private val turn1 = "in-1.md"
@@ -36,13 +37,14 @@ class TimelineAssemblerTest {
     )
 
     @Test
-    fun `groups by turn, keeps only overview messages, counts detail`() {
+    fun `groups by turn, shows tool loop rows too, counts detail`() {
         val tl = TimelineAssembler.assemble(twoTurns)
 
         assertEquals(2, tl.turns.size)
         val (t1, t2) = tl.turns
         assertEquals("in-1", t1.turnFile)
-        assertEquals(listOf("in", "out"), t1.messages.map { it.role })
+        assertEquals(listOf("in", "out", "tool", "tool"), t1.messages.map { it.role })
+        assertTrue(t1.messages.subList(2, 4).all { it.tier == "detail" })
         assertEquals(2, t1.summary.tools)
         assertEquals(0.1, t1.summary.cost)
         assertEquals(listOf("m1"), t1.summary.models)
@@ -52,6 +54,21 @@ class TimelineAssemblerTest {
         assertTrue(t2.messages.none { it.hasDetail })
         assertEquals("2026-12-08T04:30:00Z", tl.startedAt)
         assertEquals("2026-12-08T04:31:05Z", tl.endedAt)
+    }
+
+    @Test
+    fun `wire and sys stay out of the middle column, detail bodies are capped`() {
+        val refs = listOf(
+            RecordRef(1, record(1, 1, "in", "overview", "t1", turn1)),
+            RecordRef(2, record(2, 2, "sys", "detail", "t2", turn1)),
+            RecordRef(3, record(3, 3, "wire", "detail", "t3", turn1)),
+            RecordRef(4, record(4, 4, "tool", "detail", "t4", turn1, body = "x".repeat(5000))),
+            RecordRef(5, record(5, 5, "out", "overview", "t5", turn1)),
+        )
+        val msgs = TimelineAssembler.assemble(refs).turns.single().messages
+        assertEquals(listOf("in", "tool", "out"), msgs.map { it.role })
+        assertTrue(msgs[1].body.length < 5000)
+        assertTrue("完整内容" in msgs[1].body)
     }
 
     @Test
