@@ -133,14 +133,17 @@ object TimelineAssembler {
     private val DETAIL_ROLES = setOf("tool", "sys", "wire")
 
     /**
-     * 用户消息中列只显示真正打字的文字:skill 等 harness 注入块(<skill …)不是对话,
-     * 截到第三列(DetailView 增量视图展示)。agent 回复不截。
+     * 用户消息中列只显示真正打字的文字:剔除 skill 等 harness 注入块(<skill …>…</skill>),
+     * 注入块完整内容走第三列(DetailView 增量视图展示)。纯注入(i=0 起始)也要剔——只留占位提示。
+     * agent 回复不截。
      */
+    private val SKILL_BLOCK = Regex("(?s)<skill\\b.*?</skill>")
+
     private fun userText(r: ParsedRecord): String {
-        if (r.role != "in") return r.body
-        val i = r.body.indexOf("<skill")
-        if (i <= 0) return r.body
-        return r.body.take(i).trimEnd() + "\n\n…… harness 注入 ${r.body.length - i} 字,见第三列"
+        if (r.role != "in" || "<skill" !in r.body) return r.body
+        val typed = SKILL_BLOCK.replace(r.body, "").trim()
+        val note = "…… harness 注入 ${r.body.length} 字,见第三列"
+        return if (typed.isEmpty()) note else "$typed\n\n$note"
     }
 
     /**

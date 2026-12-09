@@ -72,15 +72,20 @@ class TimelineAssemblerTest {
     }
 
     @Test
-    fun `harness skill injection is split out of the middle column`() {
+    fun `harness skill injection is stripped out of the middle column`() {
         val refs = listOf(
-            RecordRef(1, record(1, 1, "in", "overview", "t1", turn1, body = "接续 handoff\n\n<skill name=\"handoff\">注入内容")),
+            // 注入块在前,打字在后:中列只留打字 + 占位提示
+            RecordRef(1, record(1, 1, "in", "overview", "t1", turn1, body = "<skill name=\"handoff\">注入内容</skill>\n接续 handoff 工作")),
             RecordRef(2, record(2, 2, "out", "overview", "t2", turn1)),
+            // 纯注入(无打字):只留占位提示,不露原文
+            RecordRef(3, record(3, 3, "in", "overview", "t3", turn2, body = "<skill name=\"pr\">整个 prompt 都是注入</skill>")),
+            RecordRef(4, record(4, 4, "out", "overview", "t4", turn2)),
         )
-        val msgs = TimelineAssembler.assemble(refs).turns.single().messages
-        assertEquals("接续 handoff", msgs[0].body.trimEnd().substringBefore("……").trimEnd())
-        assertTrue("harness 注入" in msgs[0].body)
+        val msgs = TimelineAssembler.assemble(refs).turns.flatMap { it.messages }
         assertFalse("<skill" in msgs[0].body)
+        assertEquals("接续 handoff 工作", msgs[0].body.substringBefore("\n\n……"))
+        assertTrue("harness 注入" in msgs[0].body)
+        assertEquals("…… harness 注入 39 字,见第三列", msgs[2].body)
         // agent 回复不受影响
         assertEquals("body-2", msgs[1].body)
     }
