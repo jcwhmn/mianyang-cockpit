@@ -2,6 +2,7 @@ package com.mianyang.cockpit.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TimelineAssemblerTest {
@@ -69,6 +70,20 @@ class TimelineAssemblerTest {
         assertEquals(listOf("in", "tool", "out"), msgs.map { it.role })
         assertTrue(msgs[1].body.length < 5000)
         assertTrue("完整内容" in msgs[1].body)
+    }
+
+    @Test
+    fun `harness skill injection is split out of the middle column`() {
+        val refs = listOf(
+            RecordRef(1, record(1, 1, "in", "overview", "t1", turn1, body = "接续 handoff\n\n<skill name=\"handoff\">注入内容")),
+            RecordRef(2, record(2, 2, "out", "overview", "t2", turn1)),
+        )
+        val msgs = TimelineAssembler.assemble(refs).turns.single().messages
+        assertEquals("接续 handoff", msgs[0].body.trimEnd().substringBefore("……").trimEnd())
+        assertTrue("harness 注入" in msgs[0].body)
+        assertFalse("<skill" in msgs[0].body)
+        // agent 回复不受影响
+        assertEquals("body-2", msgs[1].body)
     }
 
     @Test
