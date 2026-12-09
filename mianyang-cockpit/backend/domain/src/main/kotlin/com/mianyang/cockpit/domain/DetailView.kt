@@ -74,7 +74,7 @@ object DetailView {
         return if (slice.isEmpty()) "（这一轮没有底层记录）" else join(slice)
     }
 
-    /** 每条记录一段:标题行 + 正文(wire 只有标题,原文看「请求」视图)。全文原样输出,不截断。 */
+    /** 每条记录一段:标题行 + 正文全文。任何视图都不做替换/折叠。 */
     private fun join(records: List<RecordRef>): String {
         val sb = StringBuilder()
         for (r in records) {
@@ -83,11 +83,7 @@ object DetailView {
             if (r.record.isError == true) sb.append(" · error")
             if (r.record.chars != null) sb.append(" · ").append(r.record.chars).append(" 字")
             sb.append(" · ").append(localHms(r.record.ts))
-            if (r.record.role == "wire") {
-                sb.append("\n（wire 原文见「请求」视图）")
-            } else {
-                sb.append("\n\n").append(r.record.body)
-            }
+            sb.append("\n\n").append(r.record.body)
             sb.append("\n\n")
         }
         return sb.toString().trimEnd()
