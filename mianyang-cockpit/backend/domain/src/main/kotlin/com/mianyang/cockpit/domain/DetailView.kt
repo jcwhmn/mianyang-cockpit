@@ -13,10 +13,6 @@ object DetailView {
     const val REQUEST = "request"
     const val TOOLS = "tools"
 
-    private const val RAW_CAP = 4000
-    private const val BODY_CAP = 2000
-    private const val TOTAL_CAP = 24000
-
     /** 行对应的那次模型调用:in 行取该轮第一条 wire,其余取自己之前最后一条。 */
     fun callWire(turn: List<RecordRef>, row: ParsedRecord): RecordRef? = pickWire(ordered(turn), row)
 
@@ -31,14 +27,16 @@ object DetailView {
         // skill 等 harness 注入块:中列截走,这里补回(默认/工具链视图;请求视图里本来就含)
         val injected = injectedOf(row)
         return if (injected == null || view == REQUEST) base
-        else "── 我 · harness 注入(${injected.length} 字)\n\n${cap(injected, BODY_CAP)}\n\n$base"
+        else "── 我 · harness 注入(${injected.length} 字)\n\n$injected\n\n$base"
     }
 
-    /** 用户消息里 <skill 起的注入块;没有则 null。 */
+    /** 用户消息里所有 <skill …>…</skill> 注入块(原文);没有则 null。 */
+    private val SKILL_BLOCK = Regex("(?s)<skill\\b.*?</skill>")
+
     private fun injectedOf(row: ParsedRecord): String? {
         if (row.role != "in" || row.tier != "overview") return null
-        val i = row.body.indexOf("<skill")
-        return if (i > 0) row.body.substring(i) else null
+        val blocks = SKILL_BLOCK.findAll(row.body).map { it.value }.toList()
+        return if (blocks.isEmpty()) null else blocks.joinToString("\n\n")
     }
 
     /** 轮内按 (ts, seq) 排;ts 是 ISO 串,可直接比较。 */
@@ -59,8 +57,7 @@ object DetailView {
     private fun request(wire: RecordRef?): String {
         if (wire == null) return "（这一轮没有 wire 记录 —— recorder 未开 WIRE,或 DETAIL=text）"
         val body = wire.record.body
-        val note = if (body.length > RAW_CAP) "\n\n…… 共 ${body.length} 字,已显示前 $RAW_CAP" else ""
-        return "wire #${wire.id} · ${wire.record.model ?: "?"} · ${body.length} 字\n\n${body.take(RAW_CAP)}$note"
+        return "wire #${wire.id} · ${wire.record.model ?: "?"} · ${body.length} 字\n\n$body"
     }
 
     /** 上一次 wire 之后、这一次 wire 之前新增的记录 = agent 这一轮真正追加进对话的东西。 */
@@ -77,7 +74,7 @@ object DetailView {
         return if (slice.isEmpty()) "（这一轮没有底层记录）" else join(slice)
     }
 
-    /** 每条记录一段:标题行 + 正文(wire 只有标题,原文看「请求」视图)。整体超 TOTAL_CAP 就收口。 */
+    /** 每条记录一段:标题行 + 正文(wire 只有标题,原文看「请求」视图)。全文原样输出,不截断。 */
     private fun join(records: List<RecordRef>): String {
         val sb = StringBuilder()
         for (r in records) {
@@ -89,19 +86,12 @@ object DetailView {
             if (r.record.role == "wire") {
                 sb.append("\n（wire 原文见「请求」视图）")
             } else {
-                sb.append("\n\n").append(cap(r.record.body, BODY_CAP))
+                sb.append("\n\n").append(r.record.body)
             }
             sb.append("\n\n")
-            if (sb.length > TOTAL_CAP) {
-                sb.append("…… 已省略(共 ${records.size} 条记录)")
-                break
-            }
         }
         return sb.toString().trimEnd()
     }
-
-    private fun cap(body: String, n: Int): String =
-        if (body.length <= n) body else body.take(n) + "\n…… 本条 ${body.length} 字,已显示前 $n"
 
     /** ts(ISO UTC)→ 本机时区 HH:mm:ss(与 Timeline.localDate 同一转换口径)。 */
     private fun localHms(ts: String): String =

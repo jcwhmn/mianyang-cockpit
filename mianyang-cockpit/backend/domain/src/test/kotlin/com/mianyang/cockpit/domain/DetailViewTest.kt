@@ -36,7 +36,7 @@ class DetailViewTest {
 
     @Test
     fun `skill injection shows up in the third column increment view`() {
-        val withSkill = record(9, 0, "in", "overview", "2026-12-08T04:30:00Z", body = "接续 handoff\n\n<skill name=\"handoff\">SKILLBODY")
+        val withSkill = record(9, 0, "in", "overview", "2026-12-08T04:30:00Z", body = "接续 handoff\n\n<skill name=\"handoff\">SKILLBODY</skill>")
         val text = DetailView.render(DetailView.INCREMENT, withSkill, turn)
         assertTrue("── 我 · harness 注入" in text)
         assertTrue("SKILLBODY" in text)
@@ -94,12 +94,12 @@ class DetailViewTest {
     }
 
     @Test
-    fun `tools stops at the total cap instead of rendering everything`() {
+    fun `tools renders every record in full, no truncation`() {
         val big = (1L..15L).map { q ->
             RecordRef(q + 10, record(q + 10, q, "tool", "detail", "2026-12-08T04:30:0${q % 10}Z", body = "x".repeat(20000)))
         }
         val text = DetailView.render(DetailView.TOOLS, outRow, big)
-        assertTrue("已省略" in text)
-        assertTrue(text.length < 25000)
+        assertFalse("已省略" in text)
+        assertEquals(15 * 20000, text.count { it == 'x' })
     }
 }
