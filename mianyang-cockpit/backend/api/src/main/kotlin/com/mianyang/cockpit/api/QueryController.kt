@@ -24,6 +24,36 @@ class QueryController(private val repo: RecordRepository) {
     @GetMapping("/api/projects/{project}/sessions")
     fun sessions(@PathVariable project: String): List<SessionSummary> = repo.sessions(project)
 
+    /** 项目级跨会话时间线(首页选项目直达的那张表):按轮分页,每页 limit 轮;turn/session 参数直达定位。 */
+    @GetMapping("/api/projects/{project}/timeline")
+    fun projectTimeline(
+        @PathVariable project: String,
+        @RequestParam(defaultValue = "0") offset: Int,
+        @RequestParam(defaultValue = "3") limit: Int,
+        @RequestParam(required = false) turn: String?,
+        @RequestParam(required = false) session: String?,
+    ): SessionTimeline {
+        val index = repo.projectTurnIndex(project)
+        if (index.isEmpty()) throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such project")
+        val cap = limit.coerceIn(1, 50)
+        // 直达定位:指定轮 → 该轮当窗口最旧;指定 session → 该会话最早一轮当窗口最旧
+        val resolved = when {
+            turn != null -> index.indexOfFirst { it.key == turn }.takeIf { it >= 0 }
+            session != null -> index.indexOfLast { it.sessionHash == session }.takeIf { it >= 0 }
+            else -> null
+        } ?: offset.coerceIn(0, index.size - 1)
+        val keys = index.subList(resolved, minOf(resolved + cap, index.size)).map { it.key }
+        val tl = TimelineAssembler.assemble(repo.recordsByTurnKeys(project, keys))
+        return tl.copy(
+            project = project,
+            offset = resolved,
+            totalTurns = index.size,
+            hasOlder = resolved + cap < index.size,
+            hasNewer = resolved > 0,
+        )
+    }
+
+    /** 单会话时间线(保留:搜索结果按会话跳转用)。 */
     @GetMapping("/api/sessions/{sessionHash}/timeline")
     fun timeline(
         @PathVariable sessionHash: String,

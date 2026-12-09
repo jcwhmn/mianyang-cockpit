@@ -11,13 +11,14 @@ export type TimelineMessage = {
   toolName: string | null; labels: string[];
 };
 export type TimelineTurn = {
-  turnFile: string; startedAt: string;
+  turnFile: string; sessionHash: string; startedAt: string;
   summary: { tools: number; cost: number; models: string[] };
   messages: TimelineMessage[];
 };
 export type SessionTimeline = {
   sessionHash: string; project: string; startedAt: string; endedAt: string; turns: TimelineTurn[];
   since: string | null; earlierTurns: number;
+  offset: number; totalTurns: number; hasOlder: boolean; hasNewer: boolean;
 };
 /** 第三列视图:increment = 这次调用新增的对话(默认),request = 发出去的 payload,tools = 该轮全部底层记录。 */
 export type ViewMode = 'increment' | 'request' | 'tools';
@@ -73,6 +74,19 @@ export const api = {
     if (opts?.all) qs.set('all', 'true');
     return get<SessionTimeline>(
       `/api/sessions/${encodeURIComponent(hash)}/timeline${qs.size ? `?${qs}` : ''}`,
+    );
+  },
+  projectTimeline: (
+    project: string,
+    opts?: { offset?: number; limit?: number; turn?: string; session?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.offset) qs.set('offset', String(opts.offset));
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    if (opts?.turn) qs.set('turn', opts.turn);
+    if (opts?.session) qs.set('session', opts.session);
+    return get<SessionTimeline>(
+      `/api/projects/${encodeURIComponent(project)}/timeline${qs.size ? `?${qs}` : ''}`,
     );
   },
   detail: (id: number, view: ViewMode = 'increment') =>
