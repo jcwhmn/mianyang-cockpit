@@ -124,13 +124,14 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
         )
 
     /** 一轮 detail 记录的一页(第三列分页):按 (ts, seq) 排,与 DetailView 的轮内顺序一致;返回本页记录与总数。 */
-    fun turnDetailPage(sessionHash: String, turnKey: String, offset: Int, limit: Int): Pair<List<RecordRef>, Int> {
+    fun turnDetailPage(sessionHash: String, turnKey: String, offset: Int, limit: Int, includeSys: Boolean = false): Pair<List<RecordRef>, Int> {
+        val sysClause = if (includeSys) "" else " AND role <> 'sys'"
         val total = jdbc.queryForObject(
-            "SELECT count(*) FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) AND tier = 'detail'",
+            "SELECT count(*) FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) AND tier = 'detail'$sysClause",
             Int::class.java, sessionHash, turnKey, "$turnKey.md",
         )!!
         val refs = jdbc.query(
-            """SELECT * FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) AND tier = 'detail'
+            """SELECT * FROM records WHERE session_hash = ? AND (turn = ? OR file_name = ?) AND tier = 'detail'$sysClause
                ORDER BY ts, seq LIMIT ? OFFSET ?""".trimIndent(),
             rowMapper, sessionHash, turnKey, "$turnKey.md", limit, offset,
         )

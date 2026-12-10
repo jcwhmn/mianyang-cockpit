@@ -16,7 +16,7 @@ import { JumpSelect } from '@/components/JumpSelect';
  * - 直达(⇱最新/session 下拉/对话下拉/视图/每页轮数)仍走 URL,整页重置(父组件用 key 控制)。
  */
 export function TimelineBoard({
-  project, initial, sessions, view, limit, session, turn,
+  project, initial, sessions, view, limit, session, turn, sys: sysInitial,
 }: {
   project: string;
   initial: SessionTimeline;
@@ -25,6 +25,8 @@ export function TimelineBoard({
   limit: number;
   session?: string;
   turn?: string;
+  /** 第三列含 sys(MIANYANG-13);工具栏开关切换,URL 仅记忆不导航(不清已渲染内容)。 */
+  sys?: boolean;
 }) {
   // 渲染统一为「新在上、旧在下」:下滚追加更早到下方、上滚插更新到上方才自洽
   // (API 窗口内是旧→新升序,这里统一 reverse)
@@ -39,13 +41,26 @@ export function TimelineBoard({
   const prependPending = useRef(false); // 插入后校正 scrollTop
   const prevHeight = useRef(0);
 
+  const [sys, setSys] = useState(sysInitial == true);
+
   const base = `/p/${project}`;
-  /** 直达/开关链接:不带 offset(累积窗口不进 URL)。 */
+  /** 直达/开关链接:不带 offset(累积窗口不进 URL);sys 记住但不触发导航。 */
   const href = (o: { turn?: string; session?: string; view?: string; limit?: number }) => {
     const q = new URLSearchParams({ view: o.view ?? view, limit: String(o.limit ?? limit) });
+    if (sys) q.set('sys', '1');
     if (o.turn) q.set('turn', o.turn);
     else if (o.session) q.set('session', o.session);
     return `${base}?${q}`;
+  };
+
+  /** sys 开关:只改状态 + replaceState 记忆 URL,不导航(已渲染内容保留)。 */
+  const toggleSys = () => {
+    const next = !sys;
+    setSys(next);
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set('sys', '1');
+    else url.searchParams.delete('sys');
+    window.history.replaceState(null, '', url);
   };
 
   const oldestOffsetEnd = newestOffset + turns.length; // 已加载更早一端的下一偏移
@@ -192,6 +207,9 @@ export function TimelineBoard({
             {label}
           </Link>
         ))}
+        <Link component="button" onClick={toggleSys} style={{ fontSize: 13, fontWeight: sys ? 700 : 400 }}>
+          sys{sys ? ' ✓' : ''}
+        </Link>
         <Typography variant="caption" color="text.secondary">每页:</Typography>
         {[3, 5, 10].map((n) => (
           <Link
@@ -220,7 +238,7 @@ export function TimelineBoard({
               <RestartDivider key={row.key} at={row.at} source={row.source} />
             ) : (
               <Box key={row.key}>
-                <TurnRow turn={row.turn} view={view} />
+                <TurnRow turn={row.turn} view={view} includeSys={sys} />
                 <TurnSummary turn={row.turn} />
               </Box>
             ),

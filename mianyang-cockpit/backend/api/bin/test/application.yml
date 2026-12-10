@@ -1,0 +1,14 @@
+# 测试上下文:定时摄取必关;默认目录指到临时空路径(测试要摄取必须自己覆盖 record-dir)。
+# 注意:test 里的 application.yml 会整体遮蔽 main 的(不合并),故 datasource 也须给兜底值。
+spring:
+  datasource:
+    url: jdbc:sqlite:${java.io.tmpdir}/mianyang-test-fallback.db
+    driver-class-name: org.sqlite.JDBC
+  flyway:
+    enabled: true
+
+mianyang:
+  ingest:
+    scheduled: false
+    interval-ms: 3600000
+  record-dir: ${java.io.tmpdir}/mianyang-test-empty
