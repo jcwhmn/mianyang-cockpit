@@ -1,0 +1,87 @@
+package com.mianyang.cockpit.domain
+
+import java.time.Instant
+import java.time.ZoneId
+
+/**
+ * 第三列视图的文本投影(设计文档 §3):
+ * request = 真正发出去的 payload;increment = 这次调用新加进对话的记录。
+ * tools(整轮全部底层记录)已改成分页列表(MIANYANG-12),由 QueryController.details 逐条发,不在这里拼成一坨。
+ * 纯函数,零依赖(ADR-005)。wire 体积大且可能被 recorder 按 512KB 截断,故不解析 JSON,只做原文/记录投影。
+ */
+object DetailView {
+    const val INCREMENT = "increment"
+    const val REQUEST = "request"
+
+    /** 行对应的那次模型调用:in 行取该轮第一条 wire,其余取自己之前最后一条。 */
+    fun callWire(turn: List<RecordRef>, row: ParsedRecord): RecordRef? = pickWire(ordered(turn), row)
+
+    fun render(view: String, row: ParsedRecord, turn: List<RecordRef>): String {
+        val records = ordered(turn)
+        val wire = pickWire(records, row)
+        val base = if (view == REQUEST) request(wire) else increment(records, wire)
+        // skill 等 harness 注入块:中列截走,这里补回(分页视图由调用方把头块放列表之上)
+        val injected = injectedOf(row)
+        return if (injected == null || view == REQUEST) base
+        else "── 我 · harness 注入(${injected.length} 字)\n\n$injected\n\n$base"
+    }
+
+    /** 用户消息里所有 <skill …>…</skill> 注入块(原文);没有则 null。 */
+    private val SKILL_BLOCK = Regex("(?s)<skill\\b.*?</skill>")
+
+    fun injectedOf(row: ParsedRecord): String? {
+        if (row.role != "in" || row.tier != "overview") return null
+        val blocks = SKILL_BLOCK.findAll(row.body).map { it.value }.toList()
+        return if (blocks.isEmpty()) null else blocks.joinToString("\n\n")
+    }
+
+    /** 轮内按 (ts, seq) 排;ts 是 ISO 串,可直接比较。 */
+    private val order = compareBy<ParsedRecord>({ it.ts }, { it.seq })
+
+    private fun ordered(turn: List<RecordRef>): List<RecordRef> =
+        turn.sortedWith { a, b -> order.compare(a.record, b.record) }
+
+    private fun pickWire(records: List<RecordRef>, row: ParsedRecord): RecordRef? {
+        val wires = records.filter { it.record.role == "wire" }
+        return if (row.role == "in") {
+            wires.firstOrNull { order.compare(it.record, row) > 0 }
+        } else {
+            wires.lastOrNull { order.compare(it.record, row) < 0 }
+        }
+    }
+
+    private fun request(wire: RecordRef?): String {
+        if (wire == null) return "（这一轮没有 wire 记录 —— recorder 未开 WIRE,或 DETAIL=text）"
+        val body = wire.record.body
+        return "wire #${wire.id} · ${wire.record.model ?: "?"} · ${body.length} 字\n\n$body"
+    }
+
+    /** 上一次 wire 之后、这一次 wire 之前新增的记录 = agent 这一轮真正追加进对话的东西。 */
+    private fun increment(records: List<RecordRef>, wire: RecordRef?): String {
+        if (wire == null) return "（这一轮没有 wire 记录 —— 切到「工具链」看原始记录）"
+        val wi = records.indexOfFirst { it.id == wire.id }
+        val pi = (wi - 1 downTo 0).firstOrNull { records[it].record.role == "wire" } ?: -1
+        val slice = records.subList(pi + 1, wi).filter { it.record.tier == "detail" && it.record.role != "wire" }
+        return if (slice.isEmpty()) "（没有新增对话:这次请求只带上 system 与之前的历史）" else join(slice)
+    }
+
+    /** 每条记录一段:标题行 + 正文全文。increment 用;整轮全文走 /details 分页。 */
+    private fun join(records: List<RecordRef>): String {
+        val sb = StringBuilder()
+        for (r in records) {
+            sb.append("── ").append(r.record.role)
+            if (r.record.toolName != null) sb.append(" · ").append(r.record.toolName)
+            if (r.record.isError == true) sb.append(" · error")
+            if (r.record.chars != null) sb.append(" · ").append(r.record.chars).append(" 字")
+            sb.append(" · ").append(localHms(r.record.ts))
+            sb.append("\n\n").append(r.record.body)
+            sb.append("\n\n")
+        }
+        return sb.toString().trimEnd()
+    }
+
+    /** ts(ISO UTC)→ 本机时区 HH:mm:ss(与 Timeline.localDate 同一转换口径)。 */
+    private fun localHms(ts: String): String =
+        runCatching { Instant.parse(ts).atZone(ZoneId.systemDefault()).toLocalTime().toString() }
+            .getOrDefault(ts.take(19).takeLast(8))
+}

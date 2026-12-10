@@ -118,13 +118,14 @@ class QueryController(private val repo: RecordRepository) {
         @PathVariable id: Long,
         @RequestParam(defaultValue = "0") offset: Int,
         @RequestParam(defaultValue = "10") limit: Int,
+        @RequestParam(defaultValue = "false") includeSys: Boolean,
     ): TurnDetails {
         val ref: RecordRef = repo.findById(id)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
         val r = ref.record
         val turnKey = TimelineAssembler.turnKey(r)
         val off = offset.coerceAtLeast(0)
-        val (page, total) = repo.turnDetailPage(r.sessionHash, turnKey, off, limit.coerceIn(1, 50))
+        val (page, total) = repo.turnDetailPage(r.sessionHash, turnKey, off, limit.coerceIn(1, 50), includeSys)
         return TurnDetails(
             recordId = id,
             turnFile = turnKey,

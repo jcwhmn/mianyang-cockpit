@@ -100,8 +100,8 @@ export const api = {
   },
   detail: (id: number, view: ViewMode = 'increment') =>
     get<RecordDetail>(`/api/records/${id}/detail?view=${view}`),
-  turnDetails: (id: number, offset = 0, limit = 10) =>
-    get<TurnDetails>(`/api/records/${id}/details?offset=${offset}&limit=${limit}`),
+  turnDetails: (id: number, offset = 0, limit = 10, includeSys = false) =>
+    get<TurnDetails>(`/api/records/${id}/details?offset=${offset}&limit=${limit}&includeSys=${includeSys}`),
   rawRecord: async (id: number) => {
     const res = await fetch(`${API_BASE}/api/records/${id}/raw`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText} — /api/records/${id}/raw`);

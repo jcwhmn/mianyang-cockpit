@@ -211,6 +211,17 @@ class QueryIntegrationTest {
         val capped = get("/api/records/$id/details?limit=999")
         assertTrue((capped["records"] as List<*>).size <= 50)
 
+        // includeSys:缺省不含 sys;开开后 total 变大且行里出现 sys(MIANYANG-13)
+        val sysCount = jdbc.queryForObject(
+            "SELECT count(*) FROM records WHERE tier = 'detail' AND role = 'sys'", Int::class.java,
+        )!!
+        val noSys = get("/api/records/$id/details?limit=50")
+        assertEquals(total, (noSys["total"] as Number).toInt())
+        assertTrue((noSys["records"] as List<Map<String, *>>).none { it["role"] == "sys" })
+        val withSys = get("/api/records/$id/details?limit=50&includeSys=true")
+        assertEquals(total + sysCount, (withSys["total"] as Number).toInt())
+        assertEquals(sysCount, (withSys["records"] as List<Map<String, *>>).count { it["role"] == "sys" })
+
         // 入口记录不存在 → 404
         val code = runCatching {
             rest.getForEntity("http://localhost:$port/api/records/999999/details", Map::class.java).statusCode

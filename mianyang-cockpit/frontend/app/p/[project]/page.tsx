@@ -30,6 +30,7 @@ export default async function ProjectTimelinePage({
   const limit = rawLimit && [3, 5, 10].includes(rawLimit) ? rawLimit : 3;
   const turn = one('turn') || undefined;
   const session = one('session') || undefined;
+  const sys = one('sys') === '1';
 
   let tl: SessionTimeline | null = null;
   let sessions: SessionSummary[] = [];
@@ -69,6 +70,7 @@ export default async function ProjectTimelinePage({
       limit={limit}
       session={session}
       turn={turn}
+      sys={sys}
     />
   );
 }

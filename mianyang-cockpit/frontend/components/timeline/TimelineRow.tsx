@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Box, Button, Chip, CircularProgress, Link, Menu, MenuItem, Stack, Typography } from '@mui/material';
 import type { DetailRow, LabelRow, RecordDetail, TimelineMessage, TimelineTurn, TurnDetails, ViewMode } from '@/lib/api';
@@ -67,6 +67,15 @@ function RawBody({ text }: { text: string }) {
   );
 }
 
+/** 角色着色(MIANYANG-13):第三列行头与中列芯片同一套,一眼分清 in/out/tool/wire/sys。 */
+const ROLE_COLOR: Record<string, string> = {
+  in: 'primary.main',
+  out: 'success.main',
+  tool: 'warning.main',
+  wire: 'secondary.main',
+  sys: 'text.secondary',
+};
+
 /** 本地 HH:mm:ss(与后端 DetailView 标题行同一口径)。 */
 function hms(ts: string): string {
   const d = new Date(ts);
@@ -77,16 +86,16 @@ function hms(ts: string): string {
  * 第三列「工具链」分页(MIANYANG-12):一轮 detail 记录 10 条/页,wire 正文点开才取。
  * 改动前是后端把整轮拼成一段文本一次下发——最大一轮 87MB、排版 4 秒。
  */
-function DetailPager({ entryId }: { entryId: number }) {
+function DetailPager({ entryId, includeSys }: { entryId: number; includeSys: boolean }) {
   const [head, setHead] = useState<TurnDetails | null>(null);
   const [rows, setRows] = useState<DetailRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const load = async (offset: number) => {
+  const load = async (offset: number, sys: boolean) => {
     setLoading(true);
     try {
-      const d = await api.turnDetails(entryId, offset);
+      const d = await api.turnDetails(entryId, offset, 10, sys);
       setHead(d);
       setRows((prev) => (offset === 0 ? d.records : [...prev, ...d.records]));
       setError(null);
@@ -97,11 +106,24 @@ function DetailPager({ entryId }: { entryId: number }) {
     }
   };
 
+  // 换轮 → 重置重取;sys 开 → 重取已载入区间(带上 sys,已显示内容不丢,只是多出 sys 行);
+  // sys 关 → 已渲染的保留,后续「更多」用 includeSys=false(MIANYANG-13)
+  const rowsLen = useRef(0);
+  rowsLen.current = rows.length;
+  // entryId 初始置 null:首次挂载必走「换轮」分支发首屏请求(MIANYANG-13 曾因此空第三列)
+  const prev = useRef<{ entryId: number | null; includeSys: boolean }>({ entryId: null, includeSys });
   useEffect(() => {
-    setHead(null);
-    setRows([]);
-    void load(0);
-  }, [entryId]);
+    const p = prev.current;
+    prev.current = { entryId, includeSys };
+    if (p.entryId !== entryId) {
+      setHead(null);
+      setRows([]);
+      void load(0, includeSys);
+    } else if (includeSys && !p.includeSys && rowsLen.current > 0) {
+      void load(0, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId, includeSys]);
 
   return (
     <Stack spacing={1} sx={{ mt: 0.5 }}>
@@ -127,7 +149,7 @@ function DetailPager({ entryId }: { entryId: number }) {
           component="span"
           variant="caption"
           sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
-          onClick={() => void load(rows.length)}
+          onClick={() => void load(rows.length, includeSys)}
         >
           {loading ? '载入中…' : `更多 ↓（已 ${rows.length} / ${head.total}）`}
         </Typography>
@@ -162,7 +184,7 @@ function DetailBlock({ row }: { row: DetailRow }) {
       <Typography
         variant="caption"
         component="span"
-        sx={{ cursor: row.body == null ? 'pointer' : 'default', color: row.body == null ? 'primary.main' : 'text.secondary', userSelect: 'none' }}
+        sx={{ cursor: row.body == null ? 'pointer' : 'default', color: ROLE_COLOR[row.role] ?? 'text.secondary', userSelect: 'none' }}
         onClick={row.body == null ? () => void expand() : undefined}
       >
         ── {row.role}
@@ -187,7 +209,7 @@ function MessageBlock({ msg }: { msg: TimelineMessage }) {
         <Chip
           size="small"
           label={msg.role === 'in' ? '我' : 'agent'}
-          color={msg.role === 'in' ? 'primary' : 'default'}
+          color={msg.role === 'in' ? 'primary' : 'success'}
           variant={msg.role === 'in' ? 'outlined' : 'filled'}
         />
         {model && (
@@ -214,7 +236,7 @@ function MessageBlock({ msg }: { msg: TimelineMessage }) {
  * 每轮一行(MIANYANG-9):第一列 时间+label | 第二列 in→out 全部消息块 | 第三列 展开细节(懒加载)。
  * 展开后第三列显示该轮的中间内容(out 的增量视图 / 请求原文 / 工具链,由页面视图开关决定)。
  */
-export function TurnRow({ turn, view }: { turn: TimelineTurn; view: ViewMode }) {
+export function TurnRow({ turn, view, includeSys }: { turn: TimelineTurn; view: ViewMode; includeSys: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<RecordDetail | null>(null);
@@ -294,7 +316,7 @@ export function TurnRow({ turn, view }: { turn: TimelineTurn; view: ViewMode }) 
             {open ? '收起细节 ↑' : '展开细节 ↓'}
           </Typography>
         )}
-        {open && view === 'tools' && detailId != null && <DetailPager entryId={detailId} />}
+        {open && view === 'tools' && detailId != null && <DetailPager entryId={detailId} includeSys={includeSys} />}
         {open && view !== 'tools' && (
           <>
             {error && (
