@@ -13,8 +13,8 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 ## 账本现状(yangzhou 项目 MIANYANG)
 
-- MIANYANG-1…**12** 全 **Done**;backlog:搜索分页、SSE、e2e 覆盖。
-- 关键 PR:#16(中列只 in/out)、#17(工具栏吸顶)、#18(skill 注入剔净)、#19(无限滚动)、#20(轮序修)、#21(第三列全文)、**#22(第三列分页,87MB→16KB)**。
+- MIANYANG-1…**13** 全 **Done**;backlog:搜索分页、SSE、e2e 覆盖、out/detail 的 tool-call 参数 JSON 美化(MIANYANG-13 讨论过未立项)。
+- 关键 PR:#16(中列只 in/out)、#17(工具栏吸顶)、#18(skill 注入剔净)、#19(无限滚动)、#20(轮序修)、#21(第三列全文)、#22(第三列分页,87MB→16KB)、**#24(角色着色 + sys 开关)**。
 - **MIANYANG-11 关票但没写代码**:票称 wire 未美化,实测不成立(recorder 写盘即 `JSON.stringify(payload,null,2)`,3527/3527 条已缩进);理由已追加进票描述。
 - **偏离记录**:`0d237bd`(去三处截断)与 `75747cc`(handoff)直接提交 main,没走 PR。
 - Release「原型 v0.1」仍 open;Sprint 1 仍 planned(未激活)——归人拍板。
@@ -27,7 +27,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 |---|---|
 | 1 | 时:分 + 轮级 label 芯片(点击摘除) + `＋ label`(标整轮) |
 | 2 | 主对话:**只有 in/out 两段**(「我」打字 → 「agent」回复)+ model 徽章 |
-| 3 | 顶部 `展开细节 ↓`(每轮只有一个);展开 = **分页**该轮底层记录(10 条/页,`更多 ↓` 追加;wire 只给标题行,点开才取正文) |
+| 3 | 顶部 `展开细节 ↓`(每轮只有一个);展开 = **分页**该轮底层记录(10 条/页,`更多 ↓` 追加;wire 只给标题行,点开才取正文)。角色色:in 蓝/out 绿/tool 橙/wire 紫/sys 灰;工具栏「sys」开关控制 sys 行(URL `?sys=1`,关后已渲染的 sys 行保留) |
 
 - **中列只认 overview 的 in/out**:`out detail`(工具调用)、`tool`、`wire`、`sys` 一律不进中列(`TimelineAssembler.messages` 过滤 `tier=overview && role in (in,out)`);turn summary(工具数/成本/模型)仍在行下。
 - **skill 等 harness 注入不进中列**:正则剔除全部 `<skill>…</skill>` 块;纯注入只留「…… harness 注入 N 字,见第三列」;注入块在第三列头部补回(`DetailView.injectedOf`)。
@@ -46,7 +46,7 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 - **JSON 错误标志叫 `error`**(Jackson 把 `isError` 序列化成 `error`)。
 - **wire = 发出去的请求 payload,不含模型回复**;recorder `MAX_WIRE=512KB` 截断,尾部 `[truncated N chars]` → **JSON 不完整**,任何解析都要能回退。
 - **重启前端/后端后必须确认真的起来了**:旧进程占 3100 或 8090 时,新进程静默 `EADDRINUSE` 失败,页面/接口仍是旧代码(本轮踩了两次)。检查 `Get-NetTCPConnection -LocalPort 3100,8090 -State Listen` 的 PID 是否是新进程,或看 `/tmp/next.log`、`/tmp/backend.log`。
-- 当前常驻进程(2026-12-10 07:4x):后端 8090 PID 70908、前端 3100 PID 49412(dev 模式)。
+- 当前常驻进程(2026-12-10 18:3x):后端 8090 PID 54908、前端 3100 PID 49412(dev 模式)。
 - **库是 rollback-journal 不是 WAL**:ingest 每 5s 写库时,外部只读连接实测会被锁 >3s(`database is locked`);后端自己的读也可能被阻。开 WAL 是 1 行配置(`?journal_mode=WAL`),但改库文件状态→**先问人**(尚未开)。
 - **测试纪律**:Kotlin 2.4.21;`GRADLE_USER_HOME=F:\repo\gradle`;`@SpringBootTest` 必须把 `mianyang.record-dir` 指向临时目录(曾把生产记录搬空)。
 - **domain 模块零依赖**(ADR-005):别往里加 Jackson 等库。
@@ -63,7 +63,8 @@ mianyang = pi 的「记录 + 驾驶舱」。第 1 步 **recorder**(pi extension,
 
 1. **待拍板:开 WAL**(上一条)。不开则 ingest 写入时读会卡,「展开慢」会间歇性重现。
 2. **待拍板:视图开关(增量/请求/工具链)删不删**。分页后用户已没再提「慢」,删除属已发布语义变更,须用户点头。
-3. backlog:搜索分页(现 limit 200 无 offset)、SSE 自动刷新、e2e 覆盖搜索/统计页/第三列分页、第三列滞滚自动加载(现为「更多 ↓」按钮)、code-review 整体过一遍。
+3. **待拍板:out/detail 的 tool-call 参数美化**(write/bash 的 minified 参数 JSON,\n 转义挤成一行)。方案 B(参数 JSON 2 空格 + 字符串值里 \n 还原成真换行)已演示给用户,等点头后立 MIANYANG-14。注意有 22/300 条参数 JSON 解析失败 → 必须回退原文。
+4. backlog:搜索分页(现 limit 200 无 offset)、SSE 自动刷新、e2e 覆盖搜索/统计页/第三列分页、第三列滞滚自动加载(现为「更多 ↓」按钮)、`?turn=` 直达对「轮首 in 文件名作 key」的轮无效(index 键不一致,预存在,未修)、code-review 整体过一遍。
 
 ## 工作约定(全局 AGENTS.md 之外)
 
