@@ -1,0 +1,9 @@
+{
+  "name": "pi-qa-handoff",
+  "version": "0.1.0",
+  "private": true,
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extensions/qa-wake.ts", "./extensions/handoff-resume.ts"]
+  }
+}
