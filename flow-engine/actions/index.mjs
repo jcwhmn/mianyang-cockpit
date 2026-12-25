@@ -5,12 +5,17 @@ import { closeChain } from "./close-chain.mjs";
 import { createPr } from "./create-pr.mjs";
 import { worktreeClean } from "./worktree-clean.mjs";
 import { fallbackDone } from "./fallback-done.mjs";
+import { wakeDev } from "./wake-dev.mjs";
+import { wakeMt } from "./wake-mt.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
   "create-pr": createPr,
   "worktree-clean": worktreeClean,
   "fallback-done": fallbackDone,
+  "wake-dev": wakeDev,
+  "mt-prep-request": wakeMt,
+  "mt-clean": wakeMt,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
@@ -31,8 +36,12 @@ export function revertForFinding(finding, cfg = {}) {
       return `yz items move ${ticket} "${stages.todo ?? "To Do"}"`;
     case "rerun-ci":
       return "无需回退(re-run 可重跑)";
+    case "wake-dev":
+      return `结束 dev-${ticket} 会话`;
     case "mt-prep-request":
       return `结束 mt-${ticket} 会话`;
+    case "mt-clean":
+      return `重跑 mt-${ticket} 清理段`;
     default:
       return "";
   }

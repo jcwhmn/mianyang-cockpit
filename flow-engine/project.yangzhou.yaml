@@ -51,7 +51,7 @@ notify:
   webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
-  auto: [close-chain, create-pr, qa-rework-notify, verify-ping, worktree-clean]
+  auto: [close-chain, create-pr, qa-rework-notify, verify-ping, worktree-clean, wake-dev, mt-clean]
   ask: [fallback-done, close-duplicate, rerun-ci, cross-line-status, mt-prep-request]
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
