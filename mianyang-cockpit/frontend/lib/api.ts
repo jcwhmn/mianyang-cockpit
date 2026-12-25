@@ -51,6 +51,19 @@ export type StatsDay = {
 };
 export type StatsModel = { project: string; model: string; cost: number; tokens: number; turns: number };
 export type StatsResponse = { from: string | null; to: string | null; days: StatsDay[]; models: StatsModel[] };
+export type TicketSession = {
+  sessionId: string; sessionHash: string; project: string;
+  startedAt: string | null; endedAt: string | null; turns: number; cost: number; models: string[];
+};
+export type TicketEvent = {
+  ts: string | null; source: 'session' | 'flow' | 'qa' | string; kind: string | null; ticket: string;
+  sessionHash?: string | null; recordId?: number | null; role?: string | null; toolName?: string | null;
+  model?: string | null; title?: string | null; detail?: string | null;
+  tokensIn?: number | null; tokensOut?: number | null; cost?: number | null; blobId?: number | null;
+  tier?: string | null; result?: string | null; revert?: string | null;
+  verdict?: string | null; headSha?: string | null; buildMs?: number | null; e2eMs?: number | null;
+};
+export type TicketResponse = { ticket: string; sessions: TicketSession[]; events: TicketEvent[] };
 
 export type SearchParams = {
   q: string; project?: string; role?: string; isError?: string; label?: string;
@@ -126,6 +139,7 @@ export const api = {
       'POST',
       `/api/sessions/${encodeURIComponent(sessionHash)}/turns/${encodeURIComponent(turnKey)}/labels/${labelId}`,
     ),
+  ticket: (ticket: string) => get<TicketResponse>(`/api/tickets/${encodeURIComponent(ticket)}`),
   stats: (from?: string, to?: string) => {
     const qs = new URLSearchParams();
     if (from) qs.set('from', from);

@@ -30,21 +30,42 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
     fun existsByFileName(fileName: String): Boolean =
         jdbc.queryForObject("SELECT count(*) FROM records WHERE file_name = ?", Long::class.java, fileName)!! > 0
 
-    fun insert(r: ParsedRecord): Long {
+    fun insert(r: ParsedRecord, ticket: String? = null, blobId: Long? = null): Long {
         jdbc.update(
             """
             INSERT INTO records (file_name, session_hash, project, cwd, ts, seq, role, tier, parent, turn,
               source, provider, model, stop_reason, tokens_in, tokens_out, tokens_json, cost, thinking_level,
-              tool_name, tool_call_id, is_error, images, chars, content_hash, extra_json, body)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              tool_name, tool_call_id, is_error, images, chars, content_hash, extra_json, body, ticket, blob_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),
             r.fileName, r.sessionHash, r.project, r.cwd, r.ts, r.seq, r.role, r.tier, r.parent, r.turn,
             r.source, r.provider, r.model, r.stopReason, r.tokensIn, r.tokensOut, r.tokensJson, r.cost,
             r.thinkingLevel, r.toolName, r.toolCallId, r.isError?.let { if (it) 1 else 0 }, r.images, r.chars,
-            r.contentHash, r.extraJson, r.body,
+            r.contentHash, r.extraJson, r.body, ticket, blobId,
         )
         return jdbc.queryForObject("SELECT last_insert_rowid()", Long::class.java)!!
     }
+
+    fun hasSysContentHash(sessionHash: String, contentHash: String): Boolean =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM records WHERE session_hash = ? AND role = 'sys' AND content_hash = ?",
+            Long::class.java, sessionHash, contentHash,
+        )!! > 0
+
+    fun rawTextOf(id: Long): String? =
+        jdbc.query(
+            "SELECT COALESCE(b.body, r.body) AS txt FROM records r LEFT JOIN large_blobs b ON b.id = r.blob_id WHERE r.id = ?",
+            { rs, _ -> rs.getString("txt") }, id,
+        ).firstOrNull()
+
+    fun maxSeqForSession(sessionHash: String): Long =
+        jdbc.queryForObject("SELECT COALESCE(MAX(seq), -1) FROM records WHERE session_hash = ?", Long::class.java, sessionHash)!!
+
+    fun lastInFileName(sessionHash: String): String? =
+        jdbc.query(
+            "SELECT file_name FROM records WHERE session_hash = ? AND role = 'in' ORDER BY seq DESC",
+            { rs, _ -> rs.getString(1) }, sessionHash,
+        ).firstOrNull()
 
     fun count(): Long = jdbc.queryForObject("SELECT count(*) FROM records", Long::class.java)!!
 

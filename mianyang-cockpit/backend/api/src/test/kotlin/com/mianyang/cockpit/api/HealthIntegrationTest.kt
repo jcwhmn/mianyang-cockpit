@@ -20,8 +20,10 @@ class HealthIntegrationTest {
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
-            // 兜底:即使有人删了 test yml,也绝不指向生产记录目录(曾被定时任务搬走生产 md)
-            registry.add("mianyang.record-dir") { Files.createTempDirectory("health-empty").toString() }
+            // 兜底:即使有人删了 test yml,也绝不指向生产 session 目录
+            registry.add("mianyang.session-dir") { Files.createTempDirectory("health-empty").toString() }
+            registry.add("mianyang.flow-dir") { Files.createTempDirectory("health-empty-flow").toString() }
+            registry.add("mianyang.qa-index-file") { Files.createTempFile("health-empty-qa", ".jsonl").toString() }
         }
     }
 

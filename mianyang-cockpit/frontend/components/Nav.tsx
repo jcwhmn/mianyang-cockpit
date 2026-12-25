@@ -6,6 +6,7 @@ const links: Array<[string, string]> = [
   ['/search', '搜索'],
   ['/stats', '统计'],
   ['/labels', 'label'],
+  ['/tickets', '票'],
 ];
 
 /** 全局导航(设计文档 §5 路由表)。 */

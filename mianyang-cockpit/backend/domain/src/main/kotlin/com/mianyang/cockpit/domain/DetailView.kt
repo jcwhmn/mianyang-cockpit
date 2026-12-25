@@ -19,7 +19,12 @@ object DetailView {
     fun render(view: String, row: ParsedRecord, turn: List<RecordRef>): String {
         val records = ordered(turn)
         val wire = pickWire(records, row)
-        val base = if (view == REQUEST) request(wire) else increment(records, wire)
+        val base = when {
+            view == REQUEST && wire != null -> request(wire)
+            view == REQUEST -> "（pi session 不含 provider 原始 payload；wire 由 recorder 旧数据才有）"
+            wire != null -> increment(records, wire)
+            else -> join(records.filter { it.record.tier == "detail" && it.record.role !in setOf("wire", "sys") })
+        }
         // skill 等 harness 注入块:中列截走,这里补回(分页视图由调用方把头块放列表之上)
         val injected = injectedOf(row)
         return if (injected == null || view == REQUEST) base

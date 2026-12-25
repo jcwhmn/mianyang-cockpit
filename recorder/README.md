@@ -1,4 +1,6 @@
-# mianyang-recorder
+# mianyang-recorder（已废弃，2026-12-25 / MIANYANG-20）
+
+> **废弃**：cockpit 数据源已改为 pi session JSONL(`~/.pi/agent/sessions/`)；本扩展不再安装/消费，旧 md 历史数据保留不删。本目录仅留档。若仍需 provider 原始 payload(wire)，另做默认关闭的开关，不与主数据源混。
 
 pi extension。把 pi 与 model 之间的**每一条**输入/输出各写成一个独立 md，**平铺**在项目目录下（没有会话子目录）。
 

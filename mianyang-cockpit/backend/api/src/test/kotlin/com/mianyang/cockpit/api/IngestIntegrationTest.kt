@@ -1,129 +1,197 @@
 package com.mianyang.cockpit.api
 
-import com.mianyang.cockpit.persistence.RecordRepository
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
-import java.time.Instant
-import java.time.temporal.ChronoUnit
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
-import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
-import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.name
+import org.springframework.web.client.RestTemplate
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** W1 验收:真实 fixture 目录 → 摄取入库 → 移入 .processed/;幂等;v1 拒收;30 天清理。 */
-@SpringBootTest
+/** MIANYANG-20 验收:JSONL 增量摄取(offset/续写幂等)、分层表、大块 blob、按票三路聚合。 */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class IngestIntegrationTest {
     companion object {
-        private val root: Path = Files.createTempDirectory("mianyang-ingest")
-        private val dbPath: String = Files.createTempFile("cockpit-ingest", ".db").toString()
+        private val root: Path = Files.createTempDirectory("mianyang-session-ingest")
+        private val dbPath: String = Files.createTempFile("cockpit-session-ingest", ".db").toString()
 
         @DynamicPropertySource
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
-            registry.add("mianyang.record-dir") { root.toString() }
-            registry.add("mianyang.ingest.interval-ms") { "3600000" } // 测试里不让定时任务插手
+            registry.add("mianyang.session-dir") { root.resolve("sessions").toString() }
+            registry.add("mianyang.flow-dir") { root.resolve("flow").toString() }
+            registry.add("mianyang.qa-index-file") { root.resolve("qa-index.jsonl").toString() }
+            registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }
     }
+
+    @LocalServerPort
+    var port: Int = 0
 
     @Autowired
     lateinit var ingest: IngestService
 
     @Autowired
-    lateinit var repo: RecordRepository
+    lateinit var jdbc: JdbcTemplate
 
-    @Autowired
-    lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
-
-    private val projectDir: Path = root.resolve("yangzhou")
+    private val rest get() = RestTemplate()
+    private val sessionsDir: Path = root.resolve("sessions")
+    private val flowDir: Path = root.resolve("flow")
+    private val qaFile: Path = root.resolve("qa-index.jsonl")
 
     @BeforeEach
-    fun seed() {
-        projectDir.createDirectories()
-        projectDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        ingest.processedDir.toFile().mkdirs()
-        ingest.processedDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        jdbc.update("DELETE FROM records") // 同一临时库跨测试复用,先清干净
-        fixtures.forEach { (name, body) ->
-            Files.writeString(projectDir.resolve(name), body)
-        }
-    }
-
-    private val fixtures: Map<String, String> by lazy {
-        listOf(
-            "20261208043232-0016-a6a1a0c3-in.md",
-            "20261208043232-0018-a6a1a0c3-out.md",
-            "20261208043236-0019-a6a1a0c3-tool.md",
-            "20261207193909-d3ac-in.md", // v1 遗留 → Rejected
-        ).associateWith { RecordParserFixtures.read(it) }
+    fun reset() {
+        SessionFixture.reset(jdbc)
+        sessionsDir.toFile().deleteRecursively()
+        flowDir.toFile().deleteRecursively()
+        Files.deleteIfExists(qaFile)
+        sessionsDir.toFile().mkdirs()
     }
 
     @Test
-    fun `ingests valid records, moves files, rejects v1`() {
+    fun `ingests session jsonl into projection and layered tables`() {
+        SessionFixture.seed(sessionsDir)
         val report = ingest.run()
 
-        assertEquals(3, report.ingested)
-        assertEquals(1, report.rejected.size)
-        assertTrue(report.rejected.first().contains("legacy-v1"))
-        assertEquals(3, repo.count())
+        assertEquals(4, report.ingested)
+        assertEquals(1, report.sessions)
+        assertEquals(4, report.messages)
+        assertEquals(2, report.usage)
+        assertEquals(1, report.toolCalls)
+        assertTrue(report.blocks >= 4)
+        assertEquals(4L, count("records"))
+        assertEquals(1L, count("sessions"))
+        assertEquals(4L, count("session_messages"))
+        assertEquals(1L, count("tool_calls"))
+        assertEquals(2L, count("session_usage"))
 
-        // 合法文件已移入 .processed/,v1 留在原地
-        assertEquals(3, ingest.processedDir.listDirectoryEntries("*.md").size)
-        assertTrue(projectDir.resolve("20261207193909-d3ac-in.md").exists())
+        val projects = rest.getForObject("http://localhost:$port/api/projects", List::class.java)!!
+        @Suppress("UNCHECKED_CAST")
+        val p = projects.first() as Map<String, Any?>
+        assertEquals("yangzhou", p["project"])
+        assertEquals(4, (p["records"] as Number).toInt())
 
-        // 时间线所需字段落库正确
-        assertEquals("in", repo.roleOf("20261208043232-0016-a6a1a0c3-in.md"))
-        assertEquals("a6a1a0c3", repo.sessionHashOf("20261208043232-0016-a6a1a0c3-in.md"))
+        val toolId = jdbc.queryForObject("SELECT id FROM records WHERE role = 'tool'", Long::class.java)!!
+        val details = rest.getForObject("http://localhost:$port/api/records/$toolId/details", Map::class.java)!!
+        assertTrue((details["total"] as Number).toInt() >= 2)
+
+        val outId = jdbc.queryForObject("SELECT id FROM records WHERE role = 'out' LIMIT 1", Long::class.java)!!
+        val outDetail = rest.getForObject("http://localhost:$port/api/records/$outId/detail", Map::class.java)!!
+        assertEquals("glm-5.3-flash", outDetail["model"])
+        assertEquals(180, (outDetail["tokensIn"] as Number).toInt())
+        val usage = jdbc.queryForMap("SELECT * FROM session_usage LIMIT 1")
+        assertEquals(18797L, (usage["total_tokens"] as Number).toLong())
     }
 
     @Test
-    fun `second run is idempotent`() {
-        ingest.run()
+    fun `append to same session only ingests new lines and is idempotent`() {
+        SessionFixture.seed(sessionsDir)
+        assertEquals(4, ingest.run().ingested)
+        assertEquals(4L, count("records"))
+
+        val file = sessionsDir.resolve(SessionFixture.REL_FILE)
+        val append = listOf(
+            """{"type":"message","id":"m5","parentId":"m4","timestamp":"2026-12-08T06:00:00Z","message":{"role":"user","content":[{"type":"text","text":"再补一句"}],"timestamp":1794117600000}}""",
+            """{"type":"message","id":"m6","parentId":"m5","timestamp":"2026-12-08T06:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"好的"}],"provider":"zai","model":"glm-5.3-flash","usage":{"input":10,"output":5,"cost":{"total":0.00001}},"stopReason":"stop","timestamp":1794117602000}}""",
+        ).joinToString("\n")
+        Files.writeString(file, Files.readString(file) + append + "\n")
+
         val second = ingest.run()
-        assertEquals(0, second.ingested)
-        assertEquals(3, repo.count()) // 没有重复入库
+        assertEquals(2, second.ingested)
+        assertEquals(6L, count("records"))
+        assertEquals(2L, countWhere("records WHERE role = 'in'"))
+        // 同一 offset 再跑一次 → 零新增
+        val third = ingest.run()
+        assertEquals(0, third.ingested)
+        assertEquals(6L, count("records"))
     }
 
     @Test
-    fun `already-known file present again is skipped and moved`() {
-        ingest.run()
-        // 模拟 recorder 重写同一文件(同名)
-        Files.writeString(projectDir.resolve("20261208043232-0016-a6a1a0c3-in.md"), fixtures.getValue("20261208043232-0016-a6a1a0c3-in.md"))
+    fun `ticket aggregates sessions flow actions and qa runs`() {
+        val sid = "dev-YPJ-214"
+        val dir = sessionsDir.resolve("--D--code-yangzhou--")
+        Files.createDirectories(dir)
+        Files.writeString(
+            dir.resolve("2026-12-24T11-00-00-000Z_$sid.jsonl"),
+            listOf(
+                """{"type":"session","version":3,"id":"$sid","timestamp":"2026-12-24T11:00:00Z","cwd":"D:\\code\\yangzhou"}""",
+                """{"type":"message","id":"a1","timestamp":"2026-12-24T11:00:01Z","message":{"role":"user","content":[{"type":"text","text":"实现票功能"}],"timestamp":1}}""",
+                """{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-12-24T11:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"完成"}],"provider":"zai","model":"glm-5.3-flash","usage":{"input":10,"output":5,"cost":{"total":0.0001}},"stopReason":"stop","timestamp":2}}""",
+            ).joinToString("\n") + "\n",
+        )
+        val flowActionFile = flowDir.resolve("yangzhou/actions.jsonl")
+        Files.createDirectories(flowActionFile.parent)
+        Files.writeString(
+            flowActionFile,
+            """{"at":"2026-12-24T11:01:00Z","ticket":"YPJ-214","action":"create-pr","tier":"auto","key":"pr:YPJ-214:abc","ms":120,"result":"ok","revert":"gh pr close 99"}""" + "\n",
+        )
+        Files.writeString(
+            qaFile,
+            """{"ticket":"YPJ-214","headSha":"abc","run":"2026-12-24T11-12-29","rework":true,"checklist":{"e2e":"web/e2e/x.spec.ts"},"buildMs":27000,"e2eMs":91000,"verdict":"create-pr","failures":[],"env":false}""" + "\n",
+        )
+
+        val first = ingest.run()
+        assertEquals(1, first.flowActions)
+        assertEquals(1, first.qaRuns)
+        val second = ingest.run()
+        assertEquals(0, second.flowActions)
+        assertEquals(0, second.qaRuns)
+
+        val body = rest.getForObject("http://localhost:$port/api/tickets/YPJ-214", Map::class.java)!!
+        assertEquals("YPJ-214", body["ticket"])
+        @Suppress("UNCHECKED_CAST")
+        val sessions = body["sessions"] as List<Map<String, Any?>>
+        assertEquals(1, sessions.size)
+        assertEquals(1, (sessions.first()["turns"] as Number).toInt())
+        @Suppress("UNCHECKED_CAST")
+        val events = body["events"] as List<Map<String, Any?>>
+        assertEquals(setOf("session", "flow", "qa"), events.map { it["source"] }.toSet())
+        val ts = events.map { it["ts"] as String }
+        assertEquals(ts.sorted(), ts)
+        assertTrue(events.any { it["source"] == "flow" && it["revert"] == "gh pr close 99" })
+        assertTrue(events.any { it["source"] == "qa" && it["verdict"] == "create-pr" })
+    }
+
+    @Test
+    fun `large tool output goes to blob table and full raw is on demand`() {
+        val large = "L".repeat(20_000)
+        val sid = "big-tool"
+        val dir = sessionsDir.resolve("--D--code-yangzhou--")
+        Files.createDirectories(dir)
+        Files.writeString(
+            dir.resolve("2026-12-24T12-00-00-000Z_$sid.jsonl"),
+            listOf(
+                """{"type":"session","version":3,"id":"$sid","timestamp":"2026-12-24T12:00:00Z","cwd":"D:\\code\\yangzhou"}""",
+                """{"type":"message","id":"t1","timestamp":"2026-12-24T12:00:01Z","message":{"role":"toolResult","toolCallId":"call_x","toolName":"bash","content":[{"type":"text","text":"$large"}],"isError":false,"timestamp":1}}""",
+            ).joinToString("\n") + "\n",
+        )
+
         val report = ingest.run()
-        assertEquals(0, report.ingested)
-        assertEquals(1, report.skipped)
-        assertEquals(3, repo.count())
+        assertEquals(1, report.ingested)
+        val row = jdbc.queryForMap("SELECT id, chars, length(body) AS blen, blob_id FROM records WHERE role = 'tool'")
+        val id = (row["id"] as Number).toLong()
+        assertEquals(20_000L, (row["chars"] as Number).toLong())
+        assertTrue((row["blen"] as Number).toInt() < 20_000)
+        val blobId = (assertNotNull(row["blob_id"]) as Number).toLong()
+        assertEquals(20_000, jdbc.queryForObject("SELECT chars FROM large_blobs WHERE id = ?", Int::class.java, blobId))
+
+        val raw = rest.getForObject("http://localhost:$port/api/records/$id/raw", String::class.java)!!
+        assertEquals(20_000, raw.length)
+        val viaBlob = rest.getForObject("http://localhost:$port/api/blobs/$blobId", String::class.java)!!
+        assertEquals(20_000, viaBlob.length)
     }
 
-    @Test
-    fun `purges processed files older than 30 days only`() {
-        ingest.run()
-        val processed = ingest.processedDir.listDirectoryEntries("*.md").toList()
-        assertEquals(3, processed.size)
-        val old = processed.first()
-        Files.setLastModifiedTime(old, FileTime.from(Instant.now().minus(31, ChronoUnit.DAYS)))
+    private fun count(table: String): Long =
+        jdbc.queryForObject("SELECT count(*) FROM $table", Long::class.java)!!
 
-        val purged = ingest.purgeProcessed()
-
-        assertEquals(1, purged)
-        assertTrue(!old.exists())
-        assertEquals(2, ingest.processedDir.listDirectoryEntries("*.md").size)
-    }
-}
-
-private fun RecordRepository.roleOf(fileName: String): Any? = findByFileName(fileName)["role"]
-
-private fun RecordRepository.sessionHashOf(fileName: String): Any? = findByFileName(fileName)["session_hash"]
-
-private object RecordParserFixtures {
-    fun read(name: String): String = RecordParserFixtures::class.java.getResource("/fixtures/$name")!!.readText()
+    private fun countWhere(whereFrom: String): Long =
+        jdbc.queryForObject("SELECT count(*) FROM $whereFrom", Long::class.java)!!
 }
