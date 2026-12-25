@@ -17,6 +17,8 @@ automation:
   qaCwd: D:/code/yangzhou-qa
   runsDir: D:/code/yangzhou-qa/.qa-runs
   serialPort: 8082
+  stateFile: D:/data/mianyang/flow/yangzhou/state.json
+  ledgerFile: D:/data/mianyang/flow/yangzhou/actions.jsonl
   supervise:
     intervalMs: 60000
     staleMinutes: 30

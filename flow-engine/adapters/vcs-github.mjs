@@ -78,12 +78,70 @@ export function parseWorktrees(porcelain) {
   return out;
 }
 
+function parseRemoteBranches(output) {
+  const out = [];
+  for (const line of String(output || "").split(/\r?\n/)) {
+    const m = /^([0-9a-f]+)\s+refs\/heads\/(.+)$/.exec(line.trim());
+    if (m) out.push({ sha: m[1], branch: m[2] });
+  }
+  return out;
+}
+
 export function createVcs(cfg, deps = {}) {
   const exec = deps.exec ?? defaultExec;
   const repo = cfg.vcs?.repo;
   const repoRoot = cfg.vcs?.repoRoot;
+  const mainBranch = cfg.vcs?.mainBranch ?? "main";
   return {
     kind: "github",
+    async listRemoteBranches() {
+      if (!repoRoot) return [];
+      const r = await exec("git", ["-C", repoRoot, "ls-remote", "--heads", "origin"]);
+      return parseRemoteBranches(r.stdout);
+    },
+    async branchRemoteSha(branch) {
+      if (!repoRoot || !branch) return "";
+      const r = await exec("git", ["-C", repoRoot, "ls-remote", "origin", `refs/heads/${branch}`]);
+      const m = /^([0-9a-f]+)\s/.exec(String(r.stdout || "").trim());
+      return m ? m[1] : "";
+    },
+    async deleteRemoteBranch(branch) {
+      if (!repoRoot || !branch) throw new Error("deleteRemoteBranch: 缺 branch");
+      return exec("git", ["-C", repoRoot, "push", "origin", "--delete", branch]);
+    },
+    async pullMain() {
+      if (!repoRoot) return { ok: false, reason: "缺 vcs.repoRoot" };
+      const st = await exec("git", ["-C", repoRoot, "status", "--porcelain", "--untracked-files=no"]);
+      if (String(st.stdout || "").trim()) return { ok: false, reason: "main-checkout-dirty" };
+      await exec("git", ["-C", repoRoot, "switch", mainBranch]);
+      await exec("git", ["-C", repoRoot, "pull", "--ff-only"]);
+      return { ok: true };
+    },
+    async findOpenPr(head) {
+      if (!repo || !head) return null;
+      const r = await exec("gh", ["pr", "list", "--repo", repo, "--head", head, "--state", "open", "--json", "number,url,headRefName"]);
+      const list = JSON.parse(String(r.stdout || "[]"));
+      return list[0] ?? null;
+    },
+    async createPr({ head, base, title, bodyFile }) {
+      if (!repo) throw new Error("createPr: 缺 vcs.repo");
+      const r = await exec("gh", ["pr", "create", "--repo", repo, "--base", base ?? mainBranch, "--head", head, "--title", title, "--body-file", bodyFile]);
+      const m = /\/pull\/(\d+)/.exec(String(r.stdout || ""));
+      if (!m) throw new Error(`createPr: 输出无 PR 编号: ${r.stdout}`);
+      const number = Number(m[1]);
+      const v = await exec("gh", ["pr", "view", String(number), "--repo", repo, "--json", "number,url,headRefName,headRefOid"]);
+      const pr = JSON.parse(String(v.stdout || "{}"));
+      if (pr.headRefName !== head) throw new Error(`createPr: headRefName 回读不一致 ${pr.headRefName} != ${head}`);
+      return { number: pr.number ?? number, url: pr.url ?? m[0], headRefName: pr.headRefName, headSha: pr.headRefOid ?? "" };
+    },
+    async worktreeRemove(path) {
+      if (!repoRoot) throw new Error("worktreeRemove: 缺 vcs.repoRoot");
+      return exec("git", ["-C", repoRoot, "worktree", "remove", path]);
+    },
+    async worktreePrune() {
+      if (!repoRoot) return null;
+      return exec("git", ["-C", repoRoot, "worktree", "prune"]);
+    },
     async listPrs() {
       if (!repo) throw new Error("vcs-github: 缺 vcs.repo");
       const r = await exec("gh", [

@@ -1,4 +1,4 @@
-// MIANYANG-23(spec flow-engine-S3-skeleton.md §6):tracker-yz 适配器(只读;写方法留待 MIANYANG-24)。
+// MIANYANG-23/24(spec flow-engine-S3/S4):tracker-yz 适配器 —— 读接口 + 24 所需写接口。
 import { readFileSync } from "node:fs";
 import os from "node:os";
 
@@ -28,8 +28,14 @@ export function createTracker(cfg, deps = {}) {
     if (!r.ok) throw new Error(`tracker-yz ${method} ${apiPath} → HTTP ${r.status}`);
     return r.status === 204 ? null : r.json();
   }
+  async function statusIdByName(name) {
+    const project = await request("GET", `/api/projects/${projectKey}`);
+    const hit = (project.statuses ?? []).find((s) => s.name === name);
+    if (!hit) throw new Error(`项目 ${projectKey} 无状态列「${name}」`);
+    return hit.statusId;
+  }
   const notImplemented = (name) => async () => {
-    throw new Error(`tracker-yz.${name}: 执行层留空(MIANYANG-24)`);
+    throw new Error(`tracker-yz.${name}: 执行层未实现(后续票)`);
   };
   return {
     kind: "yz-rest",
@@ -39,8 +45,11 @@ export function createTracker(cfg, deps = {}) {
     listComments: (itemId) => request("GET", `/api/items/${itemId}/comments`),
     listActivity: (itemId) => request("GET", `/api/items/${itemId}/activity`),
     project: () => request("GET", `/api/projects/${projectKey}`),
-    setStatus: notImplemented("setStatus"),
-    comment: notImplemented("comment"),
+    async setStatusByName(itemId, statusName) {
+      const statusItemId = await statusIdByName(statusName);
+      return request("PATCH", `/api/items/${itemId}`, { statusItemId });
+    },
+    comment: (itemId, body) => request("POST", `/api/items/${itemId}/comments`, { body }),
     assign: notImplemented("assign"),
     applyBoardOrder: notImplemented("applyBoardOrder"),
   };

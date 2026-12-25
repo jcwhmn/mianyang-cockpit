@@ -165,7 +165,14 @@ export function judgeTicket(ticket, ctx = {}) {
         key: `cross-line:${num}:${ticket.pr.number}`, detail: "票 Done 但 PR 仍 OPEN",
       }));
     }
-    if (ticket.worktreeResidual) {
+    if (ticket.pr?.state === "MERGED" && (ticket.branchExists || ticket.worktreeResidual)) {
+      const step = ticket.branchExists ? 2 : 5;
+      out.push(finding({
+        ticket: num, substate: "merged-close", priority: "P1", owner: "aux", action: "close-chain",
+        key: closeChainKey(ticket.pr.number, step),
+        detail: `PR #${ticket.pr.number} 已合并,残留:${ticket.branchExists ? "远端分支" : "worktree"}`,
+      }));
+    } else if (ticket.worktreeResidual) {
       out.push(finding({
         ticket: num, substate: "worktree-clean", priority: "P2", owner: "aux", action: "worktree-clean",
         key: ticket.pr?.number ? closeChainKey(ticket.pr.number, 5) : `worktree-clean:${num}`, detail: "票 Done 但 worktree 残留",
@@ -256,8 +263,9 @@ export function judgeTicket(ticket, ctx = {}) {
     const passed = comments.some((c) => bodyOf(c).trim() === "通过");
     if (passed) {
       out.push(finding({
-        ticket: num, substate: "mt-pass", priority: "P1", owner: "aux", action: "mt-pass",
-        key: `mt-pass:${num}`, detail: "手测通过 comment:查原开发者→回派→建 PR",
+        ticket: num, substate: "mt-pass", priority: "P1", owner: "aux", action: "create-pr",
+        key: createPrKey(num, ticket.headSha ?? ticket.pr?.headSha ?? "nosha"),
+        detail: "手测通过 comment:回派原开发者→建 PR",
       }));
     } else if (!commentHas(comments, /已准备/) && !commentHas(comments, /mt-prep/)) {
       out.push(finding({

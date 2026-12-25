@@ -93,6 +93,13 @@ export function finishAction(state, key, { result = "ok", revert = "", ticket = 
   return { ok: true, action: state.actions[key] };
 }
 
+/** 步骤被条件跳过(非失败):移除 airborne,允许下轮重试或由调用方决定;不写 actions。 */
+export function abortAction(state, key) {
+  if (!state.airborne?.[key]) return { ok: false, reason: "no-airborne", key };
+  delete state.airborne[key];
+  return { ok: true, key };
+}
+
 /** 启动扫描:超过 timeoutMs airborne 未完成 → 集合 stale(转 ask,不自动重放)。 */
 export function scanAirborne(state, now = Date.now(), timeoutMs = AIRBORNE_TIMEOUT_MS) {
   const stale = [];

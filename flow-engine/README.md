@@ -83,3 +83,17 @@ node --test flow-engine/*.test.mjs
 模块：`judge.mjs`（§4 子状态纯函数）、`policy.mjs`（auto/ask/never，缺省 ask）、
 `state.mjs`（幂等键/airborne/threads/signals/台账）、`adapters/`（tracker-yz、vcs-github、
 runner-qa、agent-pi、notify-slack）。口径见 `D:/obsidian/projects/mianyang/flow-engine-S3-skeleton.md`。
+
+## S4 auto 动作 `actions/`
+
+三个 auto 动作：`create-pr`、`close-chain`（merged 后收口 6 步）、`worktree-clean`；每步先写
+`airborne` intent 再执行，成功移入 `state.json` actions + 追加台账 `actions.jsonl`（含 revert 命令）。
+`merge-pr` 仍为 `never`；`ask` 只打印卡片占位（Slack bot 归 MIANYANG-25）。
+
+```bash
+cd D:/code/mianyang
+node flow-engine/main.mjs --dry-run --once --verbose   # 只列动作与幂等键,不写 state/台账/文件
+node --test flow-engine/*.test.mjs
+```
+
+口径见 `D:/obsidian/projects/mianyang/flow-engine-S4-actions.md`。
