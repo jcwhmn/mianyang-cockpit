@@ -147,3 +147,9 @@ export function appendLedger(file, entry) {
   mkdirSync(path.dirname(file), { recursive: true });
   appendFileSync(file, JSON.stringify(entry) + "\n");
 }
+
+/** MIANYANG-34:周期日志 —— 每轮一行 JSONL(驾驶舱摄取 `cycle.jsonl`)。 */
+export function appendCycleLog(file, record) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify(record) + "\n");
+}

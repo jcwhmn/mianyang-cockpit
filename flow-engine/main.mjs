@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
 import { judge } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
-import { closeChainKey, isDone, loadState, saveState, specKey } from "./state.mjs";
+import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
@@ -21,12 +21,17 @@ const DEFAULT_CONFIG = path.join(HERE, "project.yangzhou.yaml");
 const DEFAULT_INTERVAL_MS = 60_000;
 
 export function parseCliArgs(argv) {
-  const opts = { once: false, dryRun: false, only: null, verbose: false, config: DEFAULT_CONFIG, intervalMs: null };
+  const opts = { once: false, dryRun: false, only: null, verbose: false, logDetail: "summary", config: DEFAULT_CONFIG, intervalMs: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--once") opts.once = true;
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--verbose") opts.verbose = true;
+    else if (a === "--log-detail") {
+      const v = argv[++i];
+      if (!["summary", "full"].includes(v)) throw new Error("--log-detail 只能是 summary|full");
+      opts.logDetail = v;
+    }
     else if (a === "--only") {
       opts.only = argv[++i];
       if (!opts.only) throw new Error("--only 需要票号(如 YPJ-214)");
@@ -87,7 +92,15 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const verifyName = stages.verify ?? "QA";
 
   const all = (await tracker.listTickets()) ?? [];
+  // MIANYANG-34:看板口径 = onBoard ∨ active sprint 成员(与前端 YPJ-285 一致);只用来剔 backlog 的 To Do。
+  const activeSprints = new Set(
+    ((await tryCall(() => tracker.listSprints(), warnings, "tracker.listSprints")) ?? [])
+      .filter((g) => String(g.status ?? g.state ?? "") === "active")
+      .map((g) => g.groupId),
+  );
+  const onBoard = (t) => t.onBoard === true || (t.sprintId && activeSprints.has(t.sprintId));
   const nonDone = all.filter((t) => t.status !== doneName);
+  const boardNonDone = nonDone.filter((t) => t.status !== stages.todo || onBoard(t));
   const wipCount = nonDone.filter((t) => t.status === wipName).length;
   const queueNonEmpty = nonDone.some((t) => t.status === verifyName);
 
@@ -109,7 +122,7 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   if (opts.only) {
     for (const t of nonDone) if (t.number === opts.only) addTarget(t);
   } else {
-    for (const t of nonDone) addTarget(t);
+    for (const t of boardNonDone) addTarget(t);
     for (const p of prs) {
       if (p.state !== "MERGED") continue;
       const matched = all.find((i) => String(p.headRefName ?? "").includes(i.number) || String(p.title ?? "").includes(i.number));
@@ -182,6 +195,9 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     limits: cfg.limits ?? {},
     wipLimit: cfg.agent?.maxSessions ?? null,
     wipCount,
+    boardCount: boardNonDone.length,
+    backlogCount: nonDone.length - boardNonDone.length,
+    activeSprints: [...activeSprints],
     tickets,
     qa: {
       lockPid: qa.lockPid ?? null,
@@ -198,6 +214,19 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
 
 export function formatFindings(snapshot, findings, opts = {}) {
   const lines = [];
+  if (!opts.verbose) {
+    // MIANYANG-34:缺省只出小结(每票明细要 --verbose),避免 backlog 类提案刷屏。
+    const tally = { auto: 0, ask: 0, never: 0 };
+    for (const f of findings) if (f.tier in tally) tally[f.tier] += 1;
+    const backlog = snapshot.backlogCount ?? 0;
+    lines.push(
+      `[cycle] 票 ${snapshot.tickets.length}` +
+        (backlog ? `(看板 ${snapshot.boardCount ?? snapshot.tickets.length} / backlog ${backlog} 已隐)` : "") +
+        ` findings ${findings.length}(auto ${tally.auto} / ask ${tally.ask} / never ${tally.never})`,
+    );
+    for (const w of snapshot.warnings ?? []) lines.push(`[warn] ${w}`);
+    return lines.join("\n");
+  }
   if (snapshot.warnings?.length && opts.verbose) {
     for (const w of snapshot.warnings) lines.push(`[warn] ${w}`);
   }
@@ -242,9 +271,16 @@ export function resolveLedgerFile(cfg, stateFile) {
   return configured ? expandHome(configured) : path.join(path.dirname(stateFile), "actions.jsonl");
 }
 
+/** MIANYANG-34:周期日志路径(同目录 cycle.jsonl,驾驶舱摄取)。 */
+export function resolveCycleFile(cfg, stateFile) {
+  return path.join(path.dirname(stateFile), "cycle.jsonl");
+}
+
 export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state } = {}) {
+  const startedMs = Date.now();
   const stateFile = resolveStateFile(cfg);
   const ledgerFile = resolveLedgerFile(cfg, stateFile);
+  const cycleFile = resolveCycleFile(cfg, stateFile);
   const st = state ?? loadState(stateFile);
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
   const findings = decorate(judge(snapshot), cfg.policy);
@@ -274,10 +310,39 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
   const conv = (execution.executed ?? []).filter((e) =>
     ["wake-dev", "mt-prep-request", "mt-clean"].includes(e.action),
   );
-  log(
-    `(MIANYANG-27 会话:dev=${conv.filter((e) => e.action === "wake-dev").length} ` +
-      `mt=${conv.filter((e) => e.action !== "wake-dev").length})`,
-  );
+  const devCount = conv.filter((e) => e.action === "wake-dev").length;
+  const mtCount = conv.filter((e) => e.action !== "wake-dev").length;
+  log(`(MIANYANG-27 会话:dev=${devCount} mt=${mtCount})`);
+  // MIANYANG-34:结构化周期日志 → D:/data/mianyang/flow/<project>/cycle.jsonl(驾驶舱摄取)
+  if (!opts.dryRun) {
+    const bySubstate = {};
+    for (const f of findings) bySubstate[f.substate ?? "?"] = (bySubstate[f.substate ?? "?"] ?? 0) + 1;
+    const record = {
+      ts: new Date(now).toISOString(),
+      project: snapshot.project,
+      ms: Date.now() - startedMs,
+      tickets: snapshot.tickets.length,
+      board: snapshot.boardCount ?? snapshot.tickets.length,
+      backlog: snapshot.backlogCount ?? 0,
+      findings: { total: findings.length, bySubstate },
+      executed: execution.executed ?? [],
+      planned: (execution.planned ?? []).length,
+      cards: execution.cards ?? [],
+      receipts,
+      approved,
+      signals: { consumed: signals.consumed.length, planned: signals.planned.length },
+      woken: { dev: devCount, mt: mtCount },
+      warnings: snapshot.warnings ?? [],
+      ...(opts.logDetail === "full"
+        ? { findingsDetail: findings.map((f) => ({ ticket: f.ticket ?? null, substate: f.substate, tier: f.tier, action: f.action ?? null, key: f.key ?? null })) }
+        : {}),
+    };
+    try {
+      appendCycleLog(cycleFile, record);
+    } catch (e) {
+      log(`[warn] cycle.jsonl 写入失败:${e.message ?? e}`);
+    }
+  }
   return { snapshot, findings, wakeFindings, execution, receipts, approved, signals };
 }
 
