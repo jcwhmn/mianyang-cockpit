@@ -1,0 +1,231 @@
+#!/usr/bin/env node
+// MIANYANG-23(spec flow-engine-S3-skeleton.md):流程引擎骨架 —— 采集 + 判态 + 打印,执行层留空。
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseYamlSubset } from "./supervise.mjs";
+import { judge } from "./judge.mjs";
+import { decorate, validatePolicy, executable, tierOf } from "./policy.mjs";
+import { createTracker } from "./adapters/tracker-yz.mjs";
+import { createVcs } from "./adapters/vcs-github.mjs";
+import { createRunner } from "./adapters/runner-qa.mjs";
+import { createAgent } from "./adapters/agent-pi.mjs";
+import { createNotifier } from "./adapters/notify-slack.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CONFIG = path.join(HERE, "project.yangzhou.yaml");
+const DEFAULT_INTERVAL_MS = 60_000;
+
+export function parseCliArgs(argv) {
+  const opts = { once: false, dryRun: false, only: null, verbose: false, config: DEFAULT_CONFIG, intervalMs: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--once") opts.once = true;
+    else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--verbose") opts.verbose = true;
+    else if (a === "--only") {
+      opts.only = argv[++i];
+      if (!opts.only) throw new Error("--only 需要票号(如 YPJ-214)");
+    } else if (a === "--config") {
+      opts.config = path.resolve(argv[++i] ?? "");
+    } else if (a === "--interval-ms") {
+      opts.intervalMs = Number(argv[++i]);
+      if (!Number.isFinite(opts.intervalMs) || opts.intervalMs <= 0) throw new Error("--interval-ms 需要正数");
+    } else {
+      throw new Error(`未知参数:${a}`);
+    }
+  }
+  return opts;
+}
+
+export function loadConfig(file = DEFAULT_CONFIG) {
+  const root = parseYamlSubset(readFileSync(file, "utf8"));
+  if (!root.project) throw new Error("配置缺 project");
+  if (root.tracker?.kind !== "yz-rest") throw new Error("tracker.kind 仅支持 yz-rest");
+  if (root.vcs?.kind !== "github") throw new Error("vcs.kind 仅支持 github");
+  validatePolicy(root.policy);
+  return { ...root, configPath: file };
+}
+
+export function createLiveAdapters(cfg) {
+  return {
+    tracker: createTracker(cfg),
+    vcs: createVcs(cfg),
+    runner: createRunner(cfg),
+    agent: createAgent(cfg),
+    notifier: createNotifier(cfg),
+  };
+}
+
+async function tryCall(fn, warnings, label) {
+  try {
+    return await fn();
+  } catch (e) {
+    warnings.push(`${label}: ${e.message ?? e}`);
+    return null;
+  }
+}
+
+export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now = Date.now() }) {
+  const warnings = [];
+  const stages = cfg.stages ?? {};
+  const doneName = stages.done ?? "Done";
+  const wipName = stages.wip ?? "In Progress";
+  const manualName = stages.manual ?? "Manual Test";
+  const verifyName = stages.verify ?? "QA";
+
+  const all = (await tracker.listTickets()) ?? [];
+  const nonDone = all.filter((t) => t.status !== doneName);
+  const wipCount = nonDone.filter((t) => t.status === wipName).length;
+  const queueNonEmpty = nonDone.some((t) => t.status === verifyName);
+  const targets = opts.only ? nonDone.filter((t) => t.number === opts.only) : nonDone;
+
+  const prs = (await tryCall(() => vcs.listPrs(), warnings, "vcs.listPrs")) ?? [];
+  const worktrees = (await tryCall(() => vcs.listWorktrees(), warnings, "vcs.listWorktrees")) ?? [];
+  const qa = (await tryCall(() => runner.snapshot(now), warnings, "runner.snapshot")) ?? {
+    lockAlive: false, lastActivityMs: 0, idleCount: 0, stale: false, latestByTicket: {},
+  };
+
+  const tickets = [];
+  for (const item of targets) {
+    const detail = (await tryCall(() => tracker.getItem(item.itemId), warnings, `tracker.getItem ${item.number}`)) ?? {};
+    const merged = { ...item, ...detail };
+    const gitRefs = merged.gitRefs ?? [];
+    const branch = gitRefs.find((g) => g.kind === "branch")?.ref ?? null;
+    const refPr = gitRefs.find((g) => g.kind === "pr")?.ref ?? null;
+    const comments =
+      merged.status === wipName || merged.status === manualName
+        ? (await tryCall(() => tracker.listComments(merged.itemId), warnings, `tracker.listComments ${item.number}`)) ?? []
+        : [];
+    const branchFiles =
+      merged.status === wipName && branch
+        ? (await tryCall(() => vcs.branchFiles(branch), warnings, `vcs.branchFiles ${item.number}`)) ?? []
+        : [];
+    const pr =
+      prs.find((p) => String(p.number) === String(refPr)) ??
+      (branch ? prs.find((p) => p.headRefName === branch) : null) ??
+      null;
+    const worktreeResidual = worktrees.some((w) => {
+      if (w.branch && branch && w.branch === branch) return true;
+      const suffix = String(merged.number ?? "").split("-").pop();
+      return suffix ? String(w.path ?? "").endsWith(`-${suffix}`) : false;
+    });
+    tickets.push({
+      ...merged,
+      branch,
+      branchFiles,
+      comments,
+      pr,
+      qa: qa.latestByTicket?.[merged.number] ?? null,
+      worktreeResidual,
+      headSha: pr?.headSha ?? null,
+    });
+  }
+
+  const sup = cfg.automation?.supervise ?? {};
+  const staleMinutes = Number(sup.staleMinutes ?? 30);
+  const idleRounds = Number(sup.idleRounds ?? 3);
+  const stale = qa.lastActivityMs > 0 && now - qa.lastActivityMs >= staleMinutes * 60_000;
+  const stalled = Boolean(
+    !qa.lockAlive || stale || (queueNonEmpty && (qa.idleCount ?? 0) >= idleRounds),
+  );
+
+  return {
+    project: cfg.project,
+    now: new Date(now).toISOString(),
+    stages,
+    limits: cfg.limits ?? {},
+    wipLimit: cfg.agent?.maxSessions ?? null,
+    wipCount,
+    tickets,
+    qa: {
+      lockPid: qa.lockPid ?? null,
+      lockAlive: Boolean(qa.lockAlive),
+      lastActivityMs: qa.lastActivityMs ?? 0,
+      idleCount: qa.idleCount ?? 0,
+      stale,
+      stalled,
+      queueNonEmpty,
+    },
+    warnings,
+  };
+}
+
+export function formatFindings(snapshot, findings, opts = {}) {
+  const lines = [];
+  if (snapshot.warnings?.length && opts.verbose) {
+    for (const w of snapshot.warnings) lines.push(`[warn] ${w}`);
+  }
+  if (opts.verbose) {
+    lines.push(
+      `[snapshot] project=${snapshot.project} now=${snapshot.now} tickets=${snapshot.tickets.length} ` +
+        `qa.lockAlive=${snapshot.qa?.lockAlive} qa.idleCount=${snapshot.qa?.idleCount} qa.stalled=${snapshot.qa?.stalled}`,
+    );
+  }
+  for (const t of snapshot.tickets) {
+    const fs = findings.filter((f) => (f.scope ?? "ticket") === "ticket" && f.ticket === t.number);
+    if (fs.length === 0) {
+      lines.push(`${t.number} ${t.status} | normal`);
+      continue;
+    }
+    for (const f of fs) {
+      lines.push(
+        `${t.number} ${t.status} | ${f.substate} ${f.priority} owner=${f.owner} ` +
+          `action=${f.action ?? "-"} key=${f.key ?? "-"} tier=${f.tier ?? "-"}` +
+          (f.detail ? ` — ${f.detail}` : ""),
+      );
+    }
+  }
+  for (const f of findings.filter((x) => (x.scope ?? "ticket") === "global")) {
+    lines.push(
+      `GLOBAL | ${f.substate} ${f.priority} owner=${f.owner} action=${f.action ?? "-"} ` +
+        `key=${f.key ?? "-"} tier=${f.tier ?? "-"}` + (f.detail ? ` — ${f.detail}` : ""),
+    );
+  }
+  return lines.join("\n");
+}
+
+/** 执行层留空接口:MIANYANG-24 起实现;骨架只返回「不执行」。 */
+export async function executeActions(findings, ctx = {}) {
+  const planned = findings.filter((f) => f.action && executable(f.tier ?? tierOf(f.action, ctx.policy), false));
+  return { executed: [], planned: planned.map((f) => f.key ?? f.action), note: "执行层留空(MIANYANG-24)" };
+}
+
+export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log = console.log } = {}) {
+  const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now });
+  const findings = decorate(judge(snapshot), cfg.policy);
+  const text = formatFindings(snapshot, findings, opts);
+  if (text) log(text);
+  const exec = await executeActions(findings, { ...adapters, cfg, opts, policy: cfg.policy });
+  log(`(骨架:执行层留空,未执行任何动作;planned=${exec.planned.length})`);
+  return { snapshot, findings, execution: exec };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function main() {
+  const argv = parseCliArgs(process.argv.slice(2));
+  const opts = { ...argv, dryRun: argv.dryRun || process.env.FLOW_DRY === "1" };
+  const cfg = loadConfig(opts.config);
+  const adapters = createLiveAdapters(cfg);
+  if (opts.once) {
+    await runOnce({ cfg, adapters, opts });
+    return;
+  }
+  const intervalMs = opts.intervalMs ?? cfg.automation?.supervise?.intervalMs ?? DEFAULT_INTERVAL_MS;
+  for (;;) {
+    try {
+      await runOnce({ cfg, adapters, opts });
+    } catch (e) {
+      console.error(`[flow] 本轮失败:${e.message ?? e}`);
+    }
+    await sleep(intervalMs);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((e) => {
+    console.error(`[flow] 致命:${e.message ?? e}`);
+    process.exit(1);
+  });
+}

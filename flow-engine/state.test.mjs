@@ -1,0 +1,89 @@
+// MIANYANG-23:state 幂等键/崩溃一致性/存储/台账。
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  AIRBORNE_TIMEOUT_MS, alertKey, appendLedger, beginAction, bumpCounter, ciFlakeKey, ciRedKey,
+  closeChainKey, conflictKey, createPrKey, dayBucket, dupKey, emptyState, envKey, fallbackDoneKey,
+  finishAction, hourBucket, isDone, loadState, markAirborneAsk, mtPrepKey, proposalKey, qaRunKey,
+  reworkKey, saveState, scanAirborne, setSignal, setThread, specKey,
+} from "./state.mjs";
+
+test("T1:幂等键公式(§15.2)", () => {
+  assert.equal(closeChainKey(618, 2), "close:618:2");
+  assert.equal(createPrKey("YPJ-214", "12290c2"), "pr:YPJ-214:12290c2");
+  assert.equal(qaRunKey("YPJ-214", "12290c2"), "qa:YPJ-214:12290c2");
+  assert.equal(ciRedKey(618, "abc"), "ci-red:618:abc");
+  assert.equal(ciFlakeKey(618, "run1"), "ci-flake:618:run1");
+  assert.equal(conflictKey(618, "abc"), "conflict:618:abc");
+  assert.equal(reworkKey("YPJ-214", "run1"), "rework:YPJ-214:run1");
+  assert.equal(specKey("YPJ-214", 2), "spec:YPJ-214:v2");
+  assert.equal(mtPrepKey("YPJ-214"), "mt-prep:YPJ-214");
+  assert.equal(fallbackDoneKey("YPJ-214", "abc"), "fallback-done:YPJ-214:abc");
+  assert.equal(alertKey("ci-hang", 618, "2026-12-25T10"), "ci-hang:618:2026-12-25T10");
+  assert.equal(proposalKey("YPJ-1"), "proposal:YPJ-1");
+  assert.equal(dupKey("YPJ-1"), "dup:YPJ-1");
+  assert.equal(envKey("YPJ-1", "r1"), "env:YPJ-1:r1");
+  assert.equal(hourBucket(Date.parse("2026-12-25T10:20:00Z")), "2026-12-25T10");
+  assert.equal(dayBucket(Date.parse("2026-12-25T10:20:00Z")), "2026-12-25");
+});
+
+test("T2:状态读写原子落盘 + 缺文件返回空状态", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flow-state-"));
+  const file = path.join(dir, "state.json");
+  assert.deepEqual(loadState(file), emptyState());
+  const s = emptyState();
+  s.threads["YPJ-1"] = "123.45";
+  saveState(file, s);
+  assert.equal(loadState(file).threads["YPJ-1"], "123.45");
+});
+
+test("T3:begin→finish 崩溃一致性 + 幂等拒绝重复", () => {
+  const s = emptyState();
+  const key = closeChainKey(618, 2);
+  assert.equal(isDone(s, key), false);
+  assert.equal(beginAction(s, key, "delete branch", 1000).ok, true);
+  assert.equal(isDone(s, key), false);
+  assert.equal(beginAction(s, key, "again", 1001).reason, "airborne");
+  assert.equal(finishAction(s, key, { result: "deleted", revert: "git push ...", ticket: "YPJ-214", action: "close-chain", tier: "auto", ms: 180 }, 2000).ok, true);
+  assert.equal(isDone(s, key), true);
+  assert.deepEqual(s.actions[key].state, "done");
+  assert.equal(s.actions[key].revert, "git push ...");
+  assert.equal(s.airborne[key], undefined);
+  assert.equal(beginAction(s, key, "third", 3000).reason, "already-done");
+});
+
+test("T4:airborne 超 10min → stale 转 ask,不自动重放", () => {
+  const s = emptyState();
+  beginAction(s, "pr:YPJ-1:abc", "create pr", 0);
+  beginAction(s, "pr:YPJ-2:def", "create pr", 5 * 60_000);
+  const at = 10 * 60_000 + 1;
+  const scan = scanAirborne(s, at, AIRBORNE_TIMEOUT_MS);
+  assert.deepEqual(scan.stale.map((x) => x.key), ["pr:YPJ-1:abc"]);
+  assert.deepEqual(scan.active.map((x) => x.key), ["pr:YPJ-2:def"]);
+  const stale = markAirborneAsk(s, at);
+  assert.equal(stale.length, 1);
+  assert.equal(s.airborne["pr:YPJ-1:abc"].needsAsk, true);
+  assert.equal(s.airborne["pr:YPJ-2:def"].needsAsk, undefined);
+});
+
+test("T5:threads/signals/counters/台账", () => {
+  const s = emptyState();
+  setThread(s, "YPJ-1", "1735.1");
+  setSignal(s, "YPJ-1", { specRound: 2 });
+  setSignal(s, "YPJ-1", { lastCommentId: "c1" });
+  assert.equal(s.threads["YPJ-1"], "1735.1");
+  assert.deepEqual(s.signals["YPJ-1"], { specRound: 2, lastCommentId: "c1" });
+  assert.equal(bumpCounter(s, "wakes", "2026-12-25T10"), 1);
+  assert.equal(bumpCounter(s, "wakes", "2026-12-25T10"), 2);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "flow-ledger-"));
+  const file = path.join(dir, "actions.jsonl");
+  appendLedger(file, { ticket: "YPJ-1", action: "close-chain", key: "close:1:2", result: "ok" });
+  appendLedger(file, { ticket: "YPJ-2", action: "create-pr", key: "pr:YPJ-2:abc", result: "ok" });
+  const lines = readFileSync(file, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2);
+  assert.equal(JSON.parse(lines[1]).key, "pr:YPJ-2:abc");
+});
