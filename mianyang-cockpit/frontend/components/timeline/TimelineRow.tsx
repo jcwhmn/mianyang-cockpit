@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Box, Button, Chip, CircularProgress, Link, Menu, MenuItem, Stack, Typography } from '@mui/material';
+import { Box, Button, Chip, CircularProgress, Link, Menu, MenuItem, Select, Stack, Typography } from '@mui/material';
 import type { DetailRow, LabelRow, RecordDetail, TimelineMessage, TimelineTurn, TurnDetails, ViewMode } from '@/lib/api';
 import { api, API_BASE } from '@/lib/api';
 import { hhmm } from '@/lib/time';
@@ -86,24 +86,48 @@ function hms(ts: string): string {
  * 第三列「工具链」分页(MIANYANG-12):一轮 detail 记录 10 条/页,wire 正文点开才取。
  * 改动前是后端把整轮拼成一段文本一次下发——最大一轮 87MB、排版 4 秒。
  */
+/** 每次取几条:10 默认,50 = 后端 `limit.coerceIn(1,50)` 上限。 */
+const STEP_CHOICES = [10, 20, 50] as const;
+
+/** 跳末尾的 offset:取最后一段;总条数不足一段时退回 0。 */
+export function tailOffset(total: number, step: number): number {
+  return Math.max(0, total - step);
+}
+
+/** 「更多」的续翻位置:跳末尾省略掉的条数 + 已渲染条数,不重取不跳条。 */
+export function nextOffset(skipped: number, rendered: number): number {
+  return skipped + rendered;
+}
+
 function DetailPager({ entryId, includeSys }: { entryId: number; includeSys: boolean }) {
   const [head, setHead] = useState<TurnDetails | null>(null);
   const [rows, setRows] = useState<DetailRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [step, setStep] = useState<number>(STEP_CHOICES[0]);
+  // 「跳到末尾」时被略过的条数(显示成一行,不静默丢历史);后续「更多」从 skipped+rows.length 续
+  const [skipped, setSkipped] = useState(0);
 
-  const load = async (offset: number, sys: boolean) => {
+  const load = async (offset: number, sys: boolean, size = step, replace = false) => {
     setLoading(true);
     try {
-      const d = await api.turnDetails(entryId, offset, 10, sys);
+      const d = await api.turnDetails(entryId, offset, size, sys);
       setHead(d);
-      setRows((prev) => (offset === 0 ? d.records : [...prev, ...d.records]));
+      setRows((prev) => (offset === 0 || replace ? d.records : [...prev, ...d.records]));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
+  };
+
+  /** 直接翻到最后一段:替换成尾部窗口 + 记下省略数。 */
+  const jumpToTail = async () => {
+    if (!head) return;
+    const off = tailOffset(head.total, step);
+    await load(off, includeSys, step, true);
+    setSkipped(off);
   };
 
   // 换轮 → 重置重取;sys 开 → 重取已载入区间(带上 sys,已显示内容不丢,只是多出 sys 行);
@@ -118,6 +142,7 @@ function DetailPager({ entryId, includeSys }: { entryId: number; includeSys: boo
     if (p.entryId !== entryId) {
       setHead(null);
       setRows([]);
+      setSkipped(0);
       void load(0, includeSys);
     } else if (includeSys && !p.includeSys && rowsLen.current > 0) {
       void load(0, true);
@@ -140,19 +165,46 @@ function DetailPager({ entryId, includeSys }: { entryId: number; includeSys: boo
           <RawBody text={head.injected} />
         </Box>
       )}
+      {skipped > 0 && (
+        <Typography variant="caption" color="text.secondary">
+          …前 {skipped} 条已省略…
+        </Typography>
+      )}
       {rows.map((r) => (
         <DetailBlock key={r.recordId} row={r} />
       ))}
       {!head && loading && <CircularProgress size={16} />}
       {head && head.hasMore && (
-        <Typography
-          component="span"
-          variant="caption"
-          sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
-          onClick={() => void load(rows.length, includeSys)}
-        >
-          {loading ? '载入中…' : `更多 ↓（已 ${rows.length} / ${head.total}）`}
-        </Typography>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Typography
+            component="span"
+            variant="caption"
+            sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+            onClick={() => void load(nextOffset(skipped, rows.length), includeSys)}
+          >
+            {loading ? '载入中…' : `更多 ↓（已 ${rows.length} / ${head.total}）`}
+          </Typography>
+          <Select
+            size="small"
+            variant="standard"
+            value={step}
+            onChange={(e) => setStep(Number(e.target.value))}
+            sx={{ fontSize: 12, '& .MuiSelect-select': { py: 0 } }}
+            inputProps={{ 'aria-label': '每次条数' }}
+          >
+            {STEP_CHOICES.map((n) => (
+              <MenuItem key={n} value={n} sx={{ fontSize: 12 }}>每次 {n} 条</MenuItem>
+            ))}
+          </Select>
+          <Typography
+            component="span"
+            variant="caption"
+            sx={{ cursor: 'pointer', color: 'primary.main', userSelect: 'none' }}
+            onClick={() => void jumpToTail()}
+          >
+            跳到末尾 →
+          </Typography>
+        </Stack>
       )}
       {head && !head.hasMore && head.total > 0 && (
         <Typography variant="caption" color="text.secondary">
