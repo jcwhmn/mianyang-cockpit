@@ -1,13 +1,146 @@
-// MIANYANG-23(spec flow-engine-S3-skeleton.md §6):notify-slack 只留 stub 接口(完整实现归 MIANYANG-25)。
+// MIANYANG-25(spec flow-engine-S5-slack-cards.md §2.3):Slack bot API 出口 + 一票一 thread + 四类分投 + webhook 兜底。
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import { setThread } from "../state.mjs";
+
+const expandHome = (p) => (p ? String(p).replace(/^~(?=$|[\\/])/, os.homedir()) : p);
+
+const CATEGORY_CHANNEL = {
+  action: "channelActions",
+  flow: "channelActions",
+  alert: "channelOps",
+  stats: "channelStats",
+};
 
 export function createNotifier(cfg, deps = {}) {
-  const send = deps.send ?? (async () => {
-    throw new Error("notify-slack 未实现(MIANYANG-25)");
-  });
+  const notifyCfg = cfg?.notify ?? {};
+  const fetchImpl = deps.fetch ?? fetch;
+  const readText = deps.readFile ?? ((file) => readFileSync(file, "utf8"));
+  const log = deps.log ?? ((m) => console.error(m));
+  let tokens = deps.tokens ?? null;
+  let tokensLoaded = Boolean(deps.tokens);
+  let webhookUrl = null;
+  let webhookLoaded = false;
+
+  function loadTokens() {
+    if (tokensLoaded) return tokens;
+    tokensLoaded = true;
+    const file = notifyCfg.tokenFile ? expandHome(notifyCfg.tokenFile) : null;
+    if (!file) return (tokens = null);
+    try {
+      const parsed = JSON.parse(readText(file));
+      tokens = parsed?.botToken ? { botToken: parsed.botToken, appToken: parsed.appToken } : null;
+    } catch {
+      tokens = null;
+    }
+    return tokens;
+  }
+
+  function loadWebhook() {
+    if (webhookLoaded) return webhookUrl;
+    webhookLoaded = true;
+    const file = notifyCfg.webhookFile ? expandHome(notifyCfg.webhookFile) : null;
+    if (!file) return (webhookUrl = null);
+    try {
+      webhookUrl = readText(file).trim().split(/\r?\n/)[0] || null;
+    } catch {
+      webhookUrl = null;
+    }
+    return webhookUrl;
+  }
+
+  function channelFor(category) {
+    const key = CATEGORY_CHANNEL[category];
+    if (!key) throw new Error(`notify-slack: 未知 category「${category}」`);
+    const channel = notifyCfg[key];
+    if (!channel) throw new Error(`notify-slack: 缺 notify.${key} (category=${category})`);
+    return channel;
+  }
+
+  async function apiPost(method, payload, asForm = false) {
+    const t = loadTokens();
+    if (!t?.botToken) throw new Error("notify-slack: 无 bot token");
+    const init = {
+      method: "POST",
+      headers: { Authorization: `Bearer ${t.botToken}` },
+    };
+    if (asForm) {
+      init.headers["content-type"] = "application/x-www-form-urlencoded; charset=utf-8";
+      init.body = new URLSearchParams(payload).toString();
+    } else {
+      init.headers["content-type"] = "application/json; charset=utf-8";
+      init.body = JSON.stringify(payload);
+    }
+    const res = await fetchImpl(`https://slack.com/api/${method}`, init);
+    if (res && res.ok === false) throw new Error(`Slack ${method} HTTP ${res.status ?? "?"}`);
+    const data = await res.json();
+    if (!data?.ok) throw new Error(`Slack ${method} 失败:${data?.error ?? "unknown"}`);
+    return data;
+  }
+
+  async function postWithFallback(channel, text, threadTs) {
+    if (loadTokens()?.botToken) {
+      const data = await apiPost("chat.postMessage", {
+        channel,
+        text,
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+      });
+      return { ts: data.ts ?? null, channel: data.channel ?? channel, via: "slack" };
+    }
+    const url = loadWebhook();
+    if (!url) throw new Error("notify-slack: 无 bot token 且无 notify.webhookFile");
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (res && res.ok === false) throw new Error(`Slack webhook HTTP ${res.status ?? "?"}`);
+    return { ts: null, channel: null, via: "webhook" };
+  }
+
+  async function send({ ticket = null, category = "flow", text = "", state = null, dryRun = false } = {}) {
+    if (dryRun) return { ok: true, ts: null, channel: null, via: "dry", category };
+    if (!text) throw new Error("notify-slack: 缺 text");
+    const channel = channelFor(category);
+    if (category === "alert" || category === "stats" || !ticket) {
+      const r = await postWithFallback(channel, text, null);
+      return { ok: true, ...r, category };
+    }
+    const existingTs = state?.threads?.[ticket] ?? null;
+    if (!existingTs) {
+      const r = await postWithFallback(channel, text, null);
+      if (r.via === "slack" && r.ts && state) setThread(state, ticket, r.ts);
+      return { ok: true, ...r, category, threadRoot: true };
+    }
+    const r = await postWithFallback(channel, text, existingTs);
+    if (category === "action" && r.via === "slack") {
+      // §9.1 需人动作:票 thread + 顶层一条(首行含票号)
+      await postWithFallback(channel, text, null);
+    }
+    return { ok: true, ...r, category, threadTs: existingTs };
+  }
+
   return {
-    kind: cfg.notify?.kind ?? "slack-bot",
-    async notify(message) {
-      return send(message, cfg.notify ?? {});
+    kind: "slack-bot",
+    async send(opts) {
+      return send(opts);
+    },
+    async notify(message = {}) {
+      const category = message.category ?? (message.ticket ? "flow" : "alert");
+      return send({ ...message, category });
+    },
+    async fetchThread({ ticket, state } = {}) {
+      if (!loadTokens()?.botToken) return [];
+      const ts = state?.threads?.[ticket];
+      if (!ts) return [];
+      try {
+        const channel = channelFor("flow");
+        const data = await apiPost("conversations.replies", { channel, ts }, true);
+        return data.messages ?? [];
+      } catch (e) {
+        log(`[slack] 读取 thread ${ticket} 失败:${e.message ?? e}`);
+        return [];
+      }
     },
   };
 }
@@ -19,7 +152,13 @@ export function createStubNotifier() {
     sent,
     async notify(message) {
       sent.push(message);
-      return { stub: true };
+      return { stub: true, ok: true, ts: `stub-${sent.length}`, via: "stub" };
+    },
+    async send(message) {
+      return this.notify(message);
+    },
+    async fetchThread() {
+      return [];
     },
   };
 }

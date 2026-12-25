@@ -5,7 +5,7 @@ import path from "node:path";
 export const AIRBORNE_TIMEOUT_MS = 10 * 60_000;
 
 export function emptyState() {
-  return { version: 1, actions: {}, airborne: {}, threads: {}, signals: {}, counters: {} };
+  return { version: 1, actions: {}, airborne: {}, threads: {}, signals: {}, counters: {}, asks: {} };
 }
 
 function normalizeState(raw) {
@@ -19,6 +19,7 @@ function normalizeState(raw) {
     threads: raw.threads ?? {},
     signals: raw.signals ?? {},
     counters: raw.counters ?? {},
+    asks: raw.asks ?? {},
   };
 }
 
