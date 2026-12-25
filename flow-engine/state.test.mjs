@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
-  AIRBORNE_TIMEOUT_MS, alertKey, appendLedger, beginAction, bumpCounter, ciFlakeKey, ciRedKey,
+  AIRBORNE_TIMEOUT_MS, abortAction, alertKey, appendLedger, beginAction, bumpCounter, ciFlakeKey, ciRedKey,
   closeChainKey, conflictKey, createPrKey, dayBucket, dupKey, emptyState, envKey, fallbackDoneKey,
   finishAction, hourBucket, isDone, loadState, markAirborneAsk, mtPrepKey, proposalKey, qaRunKey,
   reworkKey, saveState, scanAirborne, setSignal, setThread, specKey,
@@ -53,6 +53,15 @@ test("T3:begin→finish 崩溃一致性 + 幂等拒绝重复", () => {
   assert.equal(s.actions[key].revert, "git push ...");
   assert.equal(s.airborne[key], undefined);
   assert.equal(beginAction(s, key, "third", 3000).reason, "already-done");
+});
+
+test("T3b:abortAction 删除 airborne 不算失败也不算 done,可重试", () => {
+  const s = emptyState();
+  beginAction(s, "close:1:1", "pull main", 0);
+  assert.equal(abortAction(s, "close:1:1").ok, true);
+  assert.equal(s.airborne["close:1:1"], undefined);
+  assert.equal(s.actions["close:1:1"], undefined);
+  assert.equal(beginAction(s, "close:1:1", "pull main", 1).ok, true);
 });
 
 test("T4:airborne 超 10min → stale 转 ask,不自动重放", () => {

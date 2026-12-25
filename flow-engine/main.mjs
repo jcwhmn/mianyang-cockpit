@@ -5,8 +5,10 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
 import { judge } from "./judge.mjs";
-import { decorate, validatePolicy, executable, tierOf } from "./policy.mjs";
-import { createTracker } from "./adapters/tracker-yz.mjs";
+import { decorate, validatePolicy } from "./policy.mjs";
+import { closeChainKey, isDone, loadState, saveState } from "./state.mjs";
+import { executeActions } from "./actions/index.mjs";
+import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
 import { createAgent } from "./adapters/agent-pi.mjs";
@@ -66,7 +68,15 @@ async function tryCall(fn, warnings, label) {
   }
 }
 
-export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now = Date.now() }) {
+function worktreeResidualFor(worktrees, number, branch) {
+  const suffix = String(number ?? "").split("-").pop();
+  return worktrees.some((w) => {
+    if (w.branch && branch && w.branch === branch) return true;
+    return suffix ? String(w.path ?? "").endsWith(`-${suffix}`) : false;
+  });
+}
+
+export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now = Date.now(), state = null }) {
   const warnings = [];
   const stages = cfg.stages ?? {};
   const doneName = stages.done ?? "Done";
@@ -78,13 +88,35 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const nonDone = all.filter((t) => t.status !== doneName);
   const wipCount = nonDone.filter((t) => t.status === wipName).length;
   const queueNonEmpty = nonDone.some((t) => t.status === verifyName);
-  const targets = opts.only ? nonDone.filter((t) => t.number === opts.only) : nonDone;
 
   const prs = (await tryCall(() => vcs.listPrs(), warnings, "vcs.listPrs")) ?? [];
   const worktrees = (await tryCall(() => vcs.listWorktrees(), warnings, "vcs.listWorktrees")) ?? [];
+  const remoteBranches = (await tryCall(() => vcs.listRemoteBranches(), warnings, "vcs.listRemoteBranches")) ?? [];
+  const remoteSet = new Set(remoteBranches.map((b) => b.branch));
   const qa = (await tryCall(() => runner.snapshot(now), warnings, "runner.snapshot")) ?? {
     lockAlive: false, lastActivityMs: 0, idleCount: 0, stale: false, latestByTicket: {},
   };
+
+  const targets = [];
+  const seen = new Set();
+  const addTarget = (item) => {
+    if (!item || seen.has(item.itemId)) return;
+    seen.add(item.itemId);
+    targets.push(item);
+  };
+  if (opts.only) {
+    for (const t of nonDone) if (t.number === opts.only) addTarget(t);
+  } else {
+    for (const t of nonDone) addTarget(t);
+    for (const p of prs) {
+      if (p.state !== "MERGED") continue;
+      const matched = all.find((i) => String(p.headRefName ?? "").includes(i.number) || String(p.title ?? "").includes(i.number));
+      if (!matched) continue;
+      const branch = p.headRefName ?? null;
+      const residual = remoteSet.has(branch) || worktreeResidualFor(worktrees, matched.number, branch);
+      if (matched.status !== doneName || residual) addTarget(matched);
+    }
+  }
 
   const tickets = [];
   for (const item of targets) {
@@ -101,15 +133,16 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       merged.status === wipName && branch
         ? (await tryCall(() => vcs.branchFiles(branch), warnings, `vcs.branchFiles ${item.number}`)) ?? []
         : [];
-    const pr =
+    const rawPr =
       prs.find((p) => String(p.number) === String(refPr)) ??
       (branch ? prs.find((p) => p.headRefName === branch) : null) ??
       null;
-    const worktreeResidual = worktrees.some((w) => {
-      if (w.branch && branch && w.branch === branch) return true;
-      const suffix = String(merged.number ?? "").split("-").pop();
-      return suffix ? String(w.path ?? "").endsWith(`-${suffix}`) : false;
-    });
+    const closeSteps = rawPr && state
+      ? Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [n, isDone(state, closeChainKey(rawPr.number, n))]))
+      : null;
+    const pr = rawPr ? { ...rawPr, closeSteps: rawPr.closeSteps ?? closeSteps } : null;
+    const worktreeResidual = worktreeResidualFor(worktrees, merged.number, branch ?? pr?.headRefName);
+    const branchExists = Boolean(branch ? remoteSet.has(branch) : pr?.headRefName ? remoteSet.has(pr.headRefName) : false);
     tickets.push({
       ...merged,
       branch,
@@ -118,6 +151,7 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       pr,
       qa: qa.latestByTicket?.[merged.number] ?? null,
       worktreeResidual,
+      branchExists,
       headSha: pr?.headSha ?? null,
     });
   }
@@ -185,20 +219,35 @@ export function formatFindings(snapshot, findings, opts = {}) {
   return lines.join("\n");
 }
 
-/** 执行层留空接口:MIANYANG-24 起实现;骨架只返回「不执行」。 */
-export async function executeActions(findings, ctx = {}) {
-  const planned = findings.filter((f) => f.action && executable(f.tier ?? tierOf(f.action, ctx.policy), false));
-  return { executed: [], planned: planned.map((f) => f.key ?? f.action), note: "执行层留空(MIANYANG-24)" };
+export function resolveStateFile(cfg) {
+  const configured = cfg.automation?.stateFile;
+  return configured
+    ? expandHome(configured)
+    : path.join("D:/data/mianyang/flow", cfg.project ?? "project", "state.json");
 }
 
-export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log = console.log } = {}) {
-  const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now });
+export function resolveLedgerFile(cfg, stateFile) {
+  const configured = cfg.automation?.ledgerFile;
+  return configured ? expandHome(configured) : path.join(path.dirname(stateFile), "actions.jsonl");
+}
+
+export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state } = {}) {
+  const stateFile = resolveStateFile(cfg);
+  const ledgerFile = resolveLedgerFile(cfg, stateFile);
+  const st = state ?? loadState(stateFile);
+  const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
   const findings = decorate(judge(snapshot), cfg.policy);
   const text = formatFindings(snapshot, findings, opts);
   if (text) log(text);
-  const exec = await executeActions(findings, { ...adapters, cfg, opts, policy: cfg.policy });
-  log(`(骨架:执行层留空,未执行任何动作;planned=${exec.planned.length})`);
-  return { snapshot, findings, execution: exec };
+  const execution = await executeActions(findings, {
+    ...adapters, cfg, opts, snapshot, state: st, ledgerFile, now, log,
+    saveState: () => {
+      if (!opts.dryRun) saveState(stateFile, st);
+    },
+  });
+  if (!opts.dryRun) saveState(stateFile, st);
+  log(`(MIANYANG-24 执行:auto=${execution.executed.length} planned=${execution.planned.length})`);
+  return { snapshot, findings, execution };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

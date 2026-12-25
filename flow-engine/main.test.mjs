@@ -13,14 +13,15 @@ import { buildSnapshot, loadConfig, parseCliArgs, runOnce } from "./main.mjs";
 
 const NOW = Date.parse("2026-12-25T10:00:00Z");
 
-test("A1:tracker-yz 读接口走 REST+token;写方法留空拒绝", async () => {
+test("A1:tracker-yz 读/写接口走 REST+token;未实现写接口仍拒绝", async () => {
   const calls = [];
   const tracker = createTracker(
     { tracker: { server: "http://x", projectKey: "YPJ", sessionFile: "unused" } },
     {
       token: "tok",
       fetch: async (url, init) => {
-        calls.push({ url, auth: init.headers.Authorization });
+        calls.push({ url, method: init.method, auth: init.headers.Authorization, body: init.body });
+        if (url.endsWith("/api/projects/YPJ")) return { ok: true, status: 200, json: async () => ({ statuses: [{ name: "Done", statusId: "s-done" }] }) };
         return { ok: true, status: 200, json: async () => [{ number: "YPJ-1" }] };
       },
     },
@@ -28,8 +29,12 @@ test("A1:tracker-yz 读接口走 REST+token;写方法留空拒绝", async () => 
   assert.deepEqual(await tracker.listTickets(), [{ number: "YPJ-1" }]);
   assert.equal(calls[0].url, "http://x/api/projects/YPJ/items");
   assert.equal(calls[0].auth, "Bearer tok");
-  await assert.rejects(() => tracker.setStatus("i1", "Done"), /MIANYANG-24/);
-  await assert.rejects(() => tracker.comment("i1", "x"), /MIANYANG-24/);
+  await tracker.setStatusByName("i1", "Done");
+  assert.equal(calls.at(-1).method, "PATCH");
+  assert.equal(calls.at(-1).body, JSON.stringify({ statusItemId: "s-done" }));
+  await tracker.comment("i1", "x");
+  assert.equal(calls.at(-1).url, "http://x/api/items/i1/comments");
+  await assert.rejects(() => tracker.assign("i1", "m1"), /未实现/);
 });
 
 test("A2:vcs-github 解析 checks/PR/worktree 与 exec 注入", async () => {
@@ -147,7 +152,7 @@ test("A6:runOnce 用 stub 适配器:判态+policy 装饰+不改任何票面", as
   assert.ok(res.findings.some((f) => f.ticket === "YPJ-1" && f.substate === "unassigned" && f.tier === "ask"));
   assert.ok(res.findings.some((f) => f.ticket === "YPJ-2" && f.substate === "spec-pending-review"));
   assert.equal(res.execution.executed.length, 0);
-  assert.ok(logs.join("\n").includes("(骨架:执行层留空"));
+  assert.ok(logs.join("\n").includes("MIANYANG-24 执行"));
 
   const only = await buildSnapshot({
     cfg, ...adapters, opts: { only: "YPJ-1" }, now: NOW,
