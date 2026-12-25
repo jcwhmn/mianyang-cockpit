@@ -47,6 +47,26 @@ data class QaRunRow(
     val failuresJson: String?,
     val ts: String?,
 )
+data class EngineCycleRow(
+    val id: Long,
+    val project: String?,
+    val ts: String?,
+    val ms: Long?,
+    val tickets: Long?,
+    val board: Long?,
+    val backlog: Long?,
+    val planned: Long?,
+    val findingsTotal: Long?,
+    val findingsBySubstateJson: String?,
+    val executedJson: String?,
+    val cardsJson: String?,
+    val receiptsJson: String?,
+    val signalsJson: String?,
+    val wokenJson: String?,
+    val warningsJson: String?,
+    val rawJson: String?,
+    val blobId: Long?,
+)
 
 /** 分层 session / 三路时间线数据读写(MIANYANG-20)。SQL 保持 ANSI 风格。 */
 @Repository
@@ -203,6 +223,51 @@ class SessionRepository(private val jdbc: JdbcTemplate) {
         return true
     }
 
+    fun insertEngineCycle(
+        sourceFile: String, sourceOffset: Long, project: String?, ts: String?, ms: Long?,
+        tickets: Long?, board: Long?, backlog: Long?, findingsTotal: Long?, findingsBySubstateJson: String?,
+        executedJson: String?, planned: Long?, cardsJson: String?, receiptsJson: String?,
+        signalsJson: String?, wokenJson: String?, warningsJson: String?, rawJson: String?, blobId: Long?,
+    ): Boolean {
+        val exists = jdbc.queryForObject(
+            "SELECT count(*) FROM engine_cycles WHERE source_file = ? AND source_offset = ?",
+            Long::class.java, sourceFile, sourceOffset,
+        )!! > 0
+        if (exists) return false
+        jdbc.update(
+            """INSERT INTO engine_cycles (source_file, source_offset, project, ts, ms, tickets, board, backlog,
+               findings_total, findings_by_substate_json, executed_json, planned, cards_json, receipts_json,
+               signals_json, woken_json, warnings_json, raw_json, blob_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            sourceFile, sourceOffset, project, ts, ms, tickets, board, backlog, findingsTotal,
+            findingsBySubstateJson, executedJson, planned, cardsJson, receiptsJson, signalsJson, wokenJson,
+            warningsJson, rawJson, blobId,
+        )
+        return true
+    }
+    fun engineCycles(project: String?, limit: Int): List<EngineCycleRow> {
+        val order = " ORDER BY ts DESC, id DESC LIMIT ?"
+        return if (project == null) {
+            jdbc.query("SELECT * FROM engine_cycles$order", { rs, _ -> engineCycleRow(rs) }, limit)
+        } else {
+            jdbc.query("SELECT * FROM engine_cycles WHERE project = ?$order", { rs, _ -> engineCycleRow(rs) }, project, limit)
+        }
+    }
+    private fun engineCycleRow(rs: java.sql.ResultSet): EngineCycleRow = EngineCycleRow(
+        id = rs.getLong("id"), project = rs.getString("project"), ts = rs.getString("ts"),
+        ms = rs.getLong("ms").takeUnless { rs.wasNull() },
+        tickets = rs.getLong("tickets").takeUnless { rs.wasNull() },
+        board = rs.getLong("board").takeUnless { rs.wasNull() },
+        backlog = rs.getLong("backlog").takeUnless { rs.wasNull() },
+        planned = rs.getLong("planned").takeUnless { rs.wasNull() },
+        findingsTotal = rs.getLong("findings_total").takeUnless { rs.wasNull() },
+        findingsBySubstateJson = rs.getString("findings_by_substate_json"),
+        executedJson = rs.getString("executed_json"), cardsJson = rs.getString("cards_json"),
+        receiptsJson = rs.getString("receipts_json"), signalsJson = rs.getString("signals_json"),
+        wokenJson = rs.getString("woken_json"), warningsJson = rs.getString("warnings_json"),
+        rawJson = rs.getString("raw_json"),
+        blobId = rs.getLong("blob_id").takeUnless { rs.wasNull() },
+    )
     fun sessionsByTicket(ticket: String): List<TicketSession> {
         val hashes = jdbc.query(
             "SELECT session_hash FROM sessions WHERE ticket = ? ORDER BY started_at",

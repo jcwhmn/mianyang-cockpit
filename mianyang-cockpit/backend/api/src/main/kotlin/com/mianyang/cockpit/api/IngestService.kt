@@ -24,7 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate
 /**
  * 摄取管线(MIANYANG-20 / 设计 §20.4):pi session JSONL 增量 tail → records 投影 + 分层表。
  * 按 (path, byte offset) 幂等;同一 session 续写只读新增完整行。md 不再消费(旧数据保留不删)。
- * 另两路:flow actions.jsonl、qa index.jsonl → 供按票聚合时间线。
+ * 另三路:flow actions.jsonl、qa index.jsonl、cycle.jsonl(MIANYANG-35) → 供按票聚合时间线/引擎周期页。
  */
 @Service
 class IngestService(
@@ -52,6 +52,7 @@ class IngestService(
         val usage: Int = 0,
         val flowActions: Int = 0,
         val qaRuns: Int = 0,
+        val engineCycles: Int = 0,
         val ms: Long = 0,
     )
 
@@ -64,6 +65,7 @@ class IngestService(
         var usage: Int = 0,
         var flowActions: Int = 0,
         var qaRuns: Int = 0,
+        var engineCycles: Int = 0,
         var rejected: MutableList<String> = mutableListOf(),
     ) {
         fun add(other: Counts) {
@@ -75,6 +77,7 @@ class IngestService(
             usage += other.usage
             flowActions += other.flowActions
             qaRuns += other.qaRuns
+            engineCycles += other.engineCycles
             rejected += other.rejected
         }
     }
@@ -104,12 +107,15 @@ class IngestService(
         }
         val flowRoot = Path.of(flowDir)
         val flowFiles = mutableListOf<Path>()
+        val cycleFiles = mutableListOf<Pair<String, Path>>()
         if (flowRoot.isDirectory()) {
             Files.list(flowRoot).use { dirs ->
                 dirs.forEach { d ->
                     if (Files.isDirectory(d)) {
                         val f = d.resolve("actions.jsonl")
                         if (Files.isRegularFile(f)) flowFiles.add(f)
+                        val c = d.resolve("cycle.jsonl")
+                        if (Files.isRegularFile(c)) cycleFiles.add(d.fileName.toString() to c)
                     }
                 }
             }
@@ -118,6 +124,10 @@ class IngestService(
         }
         flowFiles.forEach { file ->
             runCatching { tx.execute { ingestFlowFile(file, total) } }
+                .onFailure { total.rejected += "${file.fileName}: ${it.message}" }
+        }
+        cycleFiles.forEach { (project, file) ->
+            runCatching { tx.execute { ingestCycleFile(file, project, total) } }
                 .onFailure { total.rejected += "${file.fileName}: ${it.message}" }
         }
         val qaFile = Path.of(qaIndexFile)
@@ -130,7 +140,7 @@ class IngestService(
             ingested = total.records, skipped = total.messages, rejected = total.rejected, purged = 0,
             sessions = total.sessions, messages = total.messages, blocks = total.blocks,
             toolCalls = total.toolCalls, usage = total.usage, flowActions = total.flowActions,
-            qaRuns = total.qaRuns, ms = ms,
+            qaRuns = total.qaRuns, engineCycles = total.engineCycles, ms = ms,
         )
     }
 
@@ -458,6 +468,48 @@ class IngestService(
         sessions.setOffset(fileKey, newOffset, nowIso())
     }
 
+    private fun ingestCycleFile(file: Path, project: String, counts: Counts) {
+        val fileKey = file.toString()
+        val oldOffset = sessions.offsetOf(fileKey)
+        val (lines, newOffset) = readNewLines(file, oldOffset)
+        for (chunk in lines) {
+            if (chunk.text.isBlank()) continue
+            val node = runCatching { mapper.readTree(chunk.text) }.getOrNull()
+            if (node == null || !node.isObject) {
+                counts.rejected += "${file.fileName}@${chunk.startOffset}: bad-json"
+                continue
+            }
+            val findings = node.path("findings")
+            // MIANYANG-35:整行原文超阈值 → 入 large_blobs(raw_json 留 null + blob_id),派生摘要列照写
+            val (rawJson, blobId) = if (chunk.text.length > blobThreshold) {
+                null to sessions.insertBlob("engine-cycle", "application/json", chunk.text.length, chunk.text)
+            } else {
+                chunk.text to null
+            }
+            val inserted = sessions.insertEngineCycle(
+                sourceFile = fileKey, sourceOffset = chunk.startOffset, project = project,
+                ts = node.path("ts").asText().takeIf { it.isNotBlank() && !node.path("ts").isMissingNode },
+                ms = node.path("ms").asLongOrNull(),
+                tickets = node.path("tickets").asLongOrNull(),
+                board = node.path("board").asLongOrNull(),
+                backlog = node.path("backlog").asLongOrNull(),
+                findingsTotal = findings.path("total").asLongOrNull(),
+                findingsBySubstateJson = jsonField(findings.path("bySubstate")),
+                executedJson = jsonField(node.path("executed")),
+                planned = node.path("planned").asLongOrNull(),
+                cardsJson = jsonField(node.path("cards")),
+                receiptsJson = jsonField(node.path("receipts")),
+                signalsJson = jsonField(node.path("signals")),
+                wokenJson = jsonField(node.path("woken")),
+                warningsJson = jsonField(node.path("warnings")),
+                rawJson = rawJson, blobId = blobId,
+            )
+            if (inserted) counts.engineCycles++
+        }
+        sessions.setOffset(fileKey, newOffset, nowIso())
+    }
+    private fun jsonField(node: JsonNode): String? =
+        if (node.isMissingNode || node.isNull) null else node.toString()
     private fun ingestQaFile(file: Path, counts: Counts) {
         val fileKey = file.toString()
         val oldOffset = sessions.offsetOf(fileKey)

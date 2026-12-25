@@ -14,7 +14,7 @@ object SessionFixture {
 
     private val TABLES = listOf(
         "record_labels", "labels", "records", "ingest_offsets", "session_blocks", "session_messages",
-        "session_usage", "tool_calls", "sessions", "large_blobs", "flow_actions", "qa_runs",
+        "session_usage", "tool_calls", "sessions", "large_blobs", "flow_actions", "qa_runs", "engine_cycles",
     )
 
     fun reset(jdbc: JdbcTemplate) {
