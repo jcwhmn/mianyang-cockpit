@@ -8,7 +8,7 @@ import {
   AIRBORNE_TIMEOUT_MS, abortAction, alertKey, appendLedger, beginAction, bumpCounter, ciFlakeKey, ciRedKey,
   closeChainKey, conflictKey, createPrKey, dayBucket, dupKey, emptyState, envKey, fallbackDoneKey,
   finishAction, hourBucket, isDone, loadState, markAirborneAsk, mtPrepKey, proposalKey, qaRunKey,
-  reworkKey, saveState, scanAirborne, setSignal, setThread, specKey,
+  reworkKey, saveState, scanAirborne, setSignal, setThread, specKey, trackActivity,
 } from "./state.mjs";
 
 test("T1:幂等键公式(§15.2)", () => {
@@ -125,4 +125,71 @@ test("T9 MIANYANG-37:失败落 failed(清 airborne)、重试成功收敛、reset
   assert.equal(r.ok, true);
   assert.equal(r.hadAirborne, true);
   assert.equal(clearFailure(s, "nope:1").ok, false);
+});
+
+test("T6 MIANYANG-53:trackActivity —— 状态迁移/PR sha/成功动作算活动,告警与降级 streak 分别计", () => {
+  const t0 = Date.parse("2026-12-26T08:00:00Z");
+  const iso = (ms) => new Date(ms).toISOString();
+  const snap = (o = {}) => ({
+    tickets: [{ number: "YPJ-1", status: "In Progress", pr: null }],
+    warnings: [],
+    ...o,
+  });
+  const s = emptyState();
+
+  // 首轮:记录基线,不算空转
+  const r1 = trackActivity(s, snap(), t0);
+  assert.equal(r1.lastActivityMs, t0);
+  assert.equal(r1.idleMs, 0);
+  assert.deepEqual(s.seenStatus["YPJ-1"], { status: "In Progress", at: iso(t0) });
+
+  // 同状态第二轮 → idleMs 增长
+  const r2 = trackActivity(s, snap(), t0 + 3 * 3600_000);
+  assert.equal(r2.idleMs, 3 * 3600_000);
+
+  // 状态迁移重置活动时间
+  const r3 = trackActivity(s, snap({ tickets: [{ number: "YPJ-1", status: "QA", pr: null }] }), t0 + 4 * 3600_000);
+  assert.equal(r3.lastActivityMs, t0 + 4 * 3600_000);
+  assert.equal(r3.idleMs, 0);
+
+  // 成功动作算活动;告警自身(alert: 前缀)不算
+  const s2 = emptyState();
+  s2.seenStatus = { "YPJ-1": { status: "In Progress", at: iso(t0) } };
+  s2.actions = {
+    "alert:idle:2026-12-26T12": { at: iso(t0 + 5 * 3600_000) },
+    "create-pr:YPJ-1:abc": { at: iso(t0 + 2 * 3600_000) },
+  };
+  const r4 = trackActivity(s2, snap(), t0 + 5 * 3600_000);
+  assert.equal(r4.lastActivityMs, t0 + 2 * 3600_000, "alert 键不给自己续命");
+
+  // warnings streak:连续 2 轮非空 → 2;空一轮清零
+  const s3 = emptyState();
+  const w = snap({ warnings: ["vcs.listPrs: HTTP 500"] });
+  assert.equal(trackActivity(s3, w, t0).warnStreak, 1);
+  const r5 = trackActivity(s3, w, t0 + 60_000);
+  assert.equal(r5.warnStreak, 2);
+  assert.equal(r5.warnSince, iso(t0));
+  assert.equal(trackActivity(s3, snap(), t0 + 120_000).warnStreak, 0);
+
+  // 0 票 streak
+  const s4 = emptyState();
+  assert.equal(trackActivity(s4, snap({ tickets: [] }), t0).zeroStreak, 1);
+  assert.equal(trackActivity(s4, snap({ tickets: [] }), t0 + 60_000).zeroStreak, 2);
+  assert.equal(trackActivity(s4, snap(), t0 + 120_000).zeroStreak, 0);
+
+  // 失败 → alertedFailed 记账;清掉后 recovered 只报一次
+  const s5 = emptyState();
+  s5.failed = { "create-pr:YPJ-1:abc": { error: "boom", attempts: 2 } };
+  const f1 = trackActivity(s5, snap(), t0);
+  assert.deepEqual(f1.failedKeys, ["create-pr:YPJ-1:abc"]);
+  assert.deepEqual(f1.recoveredKeys, []);
+  assert.ok(s5.alertedFailed["create-pr:YPJ-1:abc"]);
+  delete s5.failed["create-pr:YPJ-1:abc"];
+  const f2 = trackActivity(s5, snap(), t0 + 60_000);
+  assert.deepEqual(f2.failedKeys, []);
+  assert.deepEqual(f2.recoveredKeys, ["create-pr:YPJ-1:abc"]);
+  assert.deepEqual(trackActivity(s5, snap(), t0 + 120_000).recoveredKeys, [], "恢复只报一次");
+
+  // 空状态 + 0 票:活动基线取 now,不立刻误报
+  assert.equal(trackActivity(emptyState(), snap({ tickets: [] }), t0).idleMs, 0);
 });

@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset, readLockInfo, checkLockOwner } from "./supervise.mjs";
 import { judge } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
-import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog } from "./state.mjs";
+import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
@@ -92,7 +92,8 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const manualName = stages.manual ?? "Manual Test";
   const verifyName = stages.verify ?? "QA";
 
-  const all = (await tracker.listTickets()) ?? [];
+  // MIANYANG-53:yz 挂/令牌失效不能把整轮打断(否则只剩 phase=error,没人知道是「采集瞎了」)
+  const all = (await tryCall(() => tracker.listTickets(), warnings, "tracker.listTickets")) ?? [];
   // MIANYANG-34:看板口径 = onBoard ∨ active sprint 成员(与前端 YPJ-285 一致);只用来剔 backlog 的 To Do。
   const activeSprints = new Set(
     ((await tryCall(() => tracker.listSprints(), warnings, "tracker.listSprints")) ?? [])
@@ -210,6 +211,7 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       queueNonEmpty,
     },
     warnings,
+    failed: state?.failed ?? {},
   };
 }
 
@@ -330,7 +332,9 @@ async function runRound({ cfg, adapters, opts = {}, now = Date.now(), log = cons
   const cycleFile = resolveCycleFile(cfg, stateFile);
   const st = state ?? loadState(stateFile);
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
-  const findings = decorate(judge(snapshot), cfg.policy);
+  // MIANYANG-53(S11):活动信号 + streak + 失败告警标记(就地更新 st,末尾统一落盘)
+  const snapshotNow = { ...snapshot, alerts: trackActivity(st, snapshot, now) };
+  const findings = decorate(judge(snapshotNow), cfg.policy);
   const text = formatFindings(snapshot, findings, opts);
   if (text) log(text);
   const ctx = {
@@ -356,7 +360,8 @@ async function runRound({ cfg, adapters, opts = {}, now = Date.now(), log = cons
   log(`(MIANYANG-24 执行:auto=${execution.executed.length} planned=${execution.planned.length})`);
   log(
     `(MIANYANG-25 卡片:cards=${execution.cards?.length ?? 0} receipts=${receipts.length} ` +
-      `approved=${approved.length} reminders=${execution.reminders?.length ?? 0})`,
+      `approved=${approved.length} reminders=${execution.reminders?.length ?? 0} ` +
+      `escalations=${execution.escalations?.length ?? 0})`,
   );
   // MIANYANG-22:QA 留痕引擎侧写入 —— 每轮把新完成的 run 目录补一行 index.jsonl(只追加,失败不阻断)。
   if (!opts.dryRun) {
@@ -401,7 +406,7 @@ async function runRound({ cfg, adapters, opts = {}, now = Date.now(), log = cons
     };
     writeCycle(cycleFile, record, log);
   }
-  return { snapshot, findings, wakeFindings, execution, receipts, approved, signals };
+  return { snapshot: snapshotNow, findings, wakeFindings, execution, receipts, approved, signals };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

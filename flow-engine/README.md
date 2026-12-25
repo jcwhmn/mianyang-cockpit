@@ -105,7 +105,7 @@ node --test flow-engine/*.test.mjs
 
 - `ask-cards.mjs`：决策卡格式（`[#id] ask/never ...` + 影响 + 回退 + 回执格式）与回执解析（只认 thread 内 `#id 同意/跳过` 或 ✅/❌ reaction）；缺 revert 自动升 `never`。
 - `notify-slack.mjs`：bot API `chat.postMessage` 一票一 thread；四类分投 `action/flow/alert/stats`；缺 bot token 降级 webhook 单向发字（token 永不落日志/状态）。
-- `ask` 生命周期：状态写入 `state.json` 的 `asks`；超时 `limits.askTimeoutHours`（缺省 4）仅提醒一次、不自动执行；同意后执行（当前 `fallback-done`）并记台账 `tier:"ask"` + revert。
+- `ask` 生命周期：状态写入 `state.json` 的 `asks`；超时 `limits.askTimeoutHours`（缺省 4）提醒一次、不自动执行；提醒后再过 `limits.askEscalateHours`（缺省 4）仍无回执 → **升级一条**（带已阻塞时长，MIANYANG-53）；同意后执行（当前 `fallback-done`）并记台账 `tier:"ask"` + revert。
 
 ```bash
 cd D:/code/mianyang
@@ -191,3 +191,17 @@ node supervise.mjs --name boss      # boss 常驻监护(心跳=cycle.jsonl)
 ```
 
 口径见 `D:/obsidian/projects/mianyang/flow-engine-S8-boss-cli.md` §5。
+
+## S11 空转/降级告警(`alert` 动作 + `trackActivity`)
+
+- **一条动作** `alert`(`actions/alert.mjs`,已进 `policy.auto`):经 `runStep` 幂等,`notifier.send({category:"alert"})` 发到 ops 频道;文案 `[alert] <substate>` / `<detail>` / `key: <幂等键>`。
+- **活动信号**(`state.mjs trackActivity`,落 `state.seenStatus/seenPrs/streaks/alertedFailed`):票状态迁移、PR `headSha`/`state` 变化、成功动作(`alert:` 前缀除外)都算「在动」;`idleMs` 超 `limits.idleAlertHours`(缺省 6) → `pipeline-idle`。
+- **降级**:`warnings` 非空(采集适配器调用失败,含 `tracker.listTickets`) → `degraded`,按小时桶合并复报,正文带「连续 N 轮 + since + 哪类调用」。
+- **0 票**:连续 `limits.zeroTicketRounds`(缺省 3)轮 0 票 → `zero-tickets`。
+- **失败/恢复**:`state.failed` 非空 → `action-failed`(每小时桶复报);恢复后一条 `action-recovered`(只一次)。
+
+```bash
+cd D:/code/mianyang
+node flow-engine/main.mjs --once --log-detail full   # 一轮;告警落台账与 cycle.jsonl
+```
+口径见 `D:/obsidian/projects/mianyang/flow-engine-S11-idle-alerts.md`。

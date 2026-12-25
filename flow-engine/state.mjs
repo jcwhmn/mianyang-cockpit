@@ -5,7 +5,10 @@ import path from "node:path";
 export const AIRBORNE_TIMEOUT_MS = 10 * 60_000;
 
 export function emptyState() {
-  return { version: 1, actions: {}, airborne: {}, failed: {}, threads: {}, signals: {}, counters: {}, asks: {} };
+  return {
+    version: 1, actions: {}, airborne: {}, failed: {}, threads: {}, signals: {}, counters: {}, asks: {},
+    seenStatus: {}, seenPrs: {}, streaks: {}, alertedFailed: {},
+  };
 }
 
 function normalizeState(raw) {
@@ -130,6 +133,72 @@ export function abortAction(state, key) {
   if (!state.airborne?.[key]) return { ok: false, reason: "no-airborne", key };
   delete state.airborne[key];
   return { ok: true, key };
+}
+
+/** MIANYANG-53(S11 §2.2):一轮的活动信号 —— 状态迁移/PR headSha 变化/成功动作 + 降级与 0 票 streak + 失败告警标记。
+ *  就地更新 state(调用方负责落盘);返回给 judge 用。 */
+export function trackActivity(state, snapshot, now = Date.now()) {
+  const iso = new Date(now).toISOString();
+  const seenStatus = (state.seenStatus ??= {});
+  const seenPrs = (state.seenPrs ??= {});
+  const streaks = (state.streaks ??= {});
+  let last = 0;
+  const bump = (ms) => {
+    if (Number.isFinite(ms) && ms > last) last = ms;
+  };
+
+  const tickets = snapshot?.tickets ?? [];
+  for (const t of tickets) {
+    if (!t?.number) continue;
+    const rec = seenStatus[t.number];
+    if (!rec || rec.status !== t.status) seenStatus[t.number] = { status: t.status, at: iso };
+    bump(Date.parse(seenStatus[t.number].at));
+    const pr = t.pr;
+    if (!pr?.number) continue;
+    const prRec = seenPrs[pr.number];
+    if (!prRec || prRec.sha !== (pr.headSha ?? null) || prRec.state !== (pr.state ?? null)) {
+      seenPrs[pr.number] = { sha: pr.headSha ?? null, state: pr.state ?? null, at: iso };
+    }
+    bump(Date.parse(seenPrs[pr.number].at));
+  }
+  for (const [key, a] of Object.entries(state.actions ?? {})) {
+    // 告警自己也会写 actions —— 不能算「流水线在动」
+    if (key.startsWith("alert:")) continue;
+    bump(Date.parse(a?.at));
+  }
+
+  if ((snapshot?.warnings ?? []).length > 0) {
+    streaks.warn = (Number(streaks.warn) || 0) + 1;
+    streaks.warnSince ||= iso;
+  } else {
+    streaks.warn = 0;
+    streaks.warnSince = null;
+  }
+  if (tickets.length === 0) {
+    streaks.zero = (Number(streaks.zero) || 0) + 1;
+    streaks.zeroSince ||= iso;
+  } else {
+    streaks.zero = 0;
+    streaks.zeroSince = null;
+  }
+
+  const failedKeys = Object.keys(state.failed ?? {});
+  const alerted = (state.alertedFailed ??= {});
+  const recoveredKeys = Object.keys(alerted).filter((k) => !failedKeys.includes(k));
+  for (const k of recoveredKeys) delete alerted[k];
+  for (const k of failedKeys) alerted[k] ??= iso;
+
+  if (!last) last = now; // 空状态首轮:不误报
+  return {
+    lastActivityMs: last,
+    idleMs: Math.max(0, now - last),
+    warnStreak: streaks.warn,
+    warnSince: streaks.warnSince ?? null,
+    zeroStreak: streaks.zero,
+    zeroSince: streaks.zeroSince ?? null,
+    failedKeys,
+    recoveredKeys,
+  };
 }
 
 /** 启动扫描:超过 timeoutMs airborne 未完成 → 集合 stale(转 ask,不自动重放)。 */

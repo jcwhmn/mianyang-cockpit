@@ -299,6 +299,71 @@ export function judgeGlobal(snapshot, ctx) {
       detail: `QA Runner 停摆(lockAlive=${snapshot.qa.lockAlive ?? "?"}, idles=${snapshot.qa.idleCount ?? 0})`,
     }));
   }
+  out.push(...judgeAlerts(snapshot, ctx));
+  return out;
+}
+
+const hhmm = (iso) => (iso ? String(iso).slice(11, 16) : "?");
+
+/** 票最多的状态(告警里告诉人「都卡在哪」)。 */
+function busiestStatus(tickets) {
+  const by = {};
+  for (const t of tickets ?? []) by[t.status] = (by[t.status] ?? 0) + 1;
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+  return top ? `${top[1]} 张卡在 ${top[0]}` : "看板空";
+}
+
+/** MIANYANG-53(S11 §2.3):空转/降级/0 票/失败/恢复 —— 全是自动 alert,按小时桶限频。 */
+function judgeAlerts(snapshot, ctx) {
+  const a = snapshot.alerts;
+  if (!a) return [];
+  const limits = ctx.limits ?? {};
+  const out = [];
+  const bucket = hourBucket(ctx.now);
+
+  const idleHours = Number(limits.idleAlertHours ?? 6);
+  if (a.idleMs >= idleHours * 3600_000) {
+    out.push(finding({
+      scope: "global", ticket: null, substate: "pipeline-idle", priority: "P1", owner: "boss",
+      action: "alert", key: alertKey("alert", "idle", bucket),
+      detail: `流水线 ${(a.idleMs / 3600_000).toFixed(1)}h 无状态迁移/新 commit/执行动作(阈值 ${idleHours}h);${busiestStatus(snapshot.tickets)}`,
+    }));
+  }
+
+  const warnings = snapshot.warnings ?? [];
+  if (warnings.length > 0) {
+    const kinds = [...new Set(warnings.map((w) => String(w).split(":")[0]))].join(",");
+    out.push(finding({
+      scope: "global", ticket: null, substate: "degraded", priority: "P1", owner: "boss",
+      action: "alert", key: alertKey("alert", "warn", bucket),
+      detail: `采集降级 ${a.warnStreak} 轮(since ${hhmm(a.warnSince)};${kinds}):${String(warnings[0] ?? "").slice(0, 160)}`,
+    }));
+  }
+
+  const zeroRounds = Number(limits.zeroTicketRounds ?? 3);
+  if (a.zeroStreak >= zeroRounds) {
+    out.push(finding({
+      scope: "global", ticket: null, substate: "zero-tickets", priority: "P1", owner: "boss",
+      action: "alert", key: alertKey("alert", "zero", bucket),
+      detail: `连续 ${a.zeroStreak} 轮 0 票(since ${hhmm(a.zeroSince)};采集可能已瞎)`,
+    }));
+  }
+
+  for (const key of a.failedKeys ?? []) {
+    const f = snapshot.failed?.[key] ?? {};
+    out.push(finding({
+      scope: "global", ticket: f.ticket ?? null, substate: "action-failed", priority: "P1", owner: "boss",
+      action: "alert", key: alertKey("alert", `failed:${key}`, bucket),
+      detail: `${key} 失败 ${f.attempts ?? 1} 次:${String(f.error ?? "").slice(0, 160)}`,
+    }));
+  }
+  for (const key of a.recoveredKeys ?? []) {
+    out.push(finding({
+      scope: "global", ticket: null, substate: "action-recovered", priority: "P3", owner: "boss",
+      action: "alert", key: alertKey("alert", `recovered:${key}`, bucket),
+      detail: `${key} 已恢复(不再在失败清单里)`,
+    }));
+  }
   return out;
 }
 
