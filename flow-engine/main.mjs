@@ -6,8 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
 import { judge } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
-import { closeChainKey, isDone, loadState, saveState } from "./state.mjs";
+import { closeChainKey, isDone, loadState, saveState, specKey } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks } from "./actions/index.mjs";
+import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
@@ -134,6 +135,14 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       merged.status === wipName && branch
         ? (await tryCall(() => vcs.branchFiles(branch), warnings, `vcs.branchFiles ${item.number}`)) ?? []
         : [];
+    const sigState = state?.signals?.[merged.number];
+    const specRound = Number(sigState?.specRound ?? 1);
+    const spec = merged.spec ?? {
+      round: specRound,
+      approved: state ? isDone(state, specKey(merged.number, specRound)) : false,
+      hasSpecCommit: branchFiles.some((f) => String(f).startsWith("docs/spec/")),
+      hasImplCommit: branchFiles.some((f) => !/^docs\//.test(String(f)) && !/^\.scratch\//.test(String(f))),
+    };
     const rawPr =
       prs.find((p) => String(p.number) === String(refPr)) ??
       (branch ? prs.find((p) => p.headRefName === branch) : null) ??
@@ -148,6 +157,7 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       ...merged,
       branch,
       branchFiles,
+      spec,
       comments,
       pr,
       qa: qa.latestByTicket?.[merged.number] ?? null,
@@ -247,9 +257,10 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
     },
   };
   const signals = await consumeSignals(ctx);
+  const wakeFindings = planWakeFindings({ snapshot, state: st });
   const receipts = await pollAskReceipts(ctx);
   const approved = await executeApprovedAsks(ctx);
-  const execution = await executeActions(findings, ctx);
+  const execution = await executeActions([...findings, ...wakeFindings], ctx);
   if (!opts.dryRun) saveState(stateFile, st);
   log(
     `(MIANYANG-26 信号:consumed=${signals.consumed.length} planned=${signals.planned.length} ` +
@@ -260,7 +271,14 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
     `(MIANYANG-25 卡片:cards=${execution.cards?.length ?? 0} receipts=${receipts.length} ` +
       `approved=${approved.length} reminders=${execution.reminders?.length ?? 0})`,
   );
-  return { snapshot, findings, execution, receipts, approved, signals };
+  const conv = (execution.executed ?? []).filter((e) =>
+    ["wake-dev", "mt-prep-request", "mt-clean"].includes(e.action),
+  );
+  log(
+    `(MIANYANG-27 会话:dev=${conv.filter((e) => e.action === "wake-dev").length} ` +
+      `mt=${conv.filter((e) => e.action !== "wake-dev").length})`,
+  );
+  return { snapshot, findings, wakeFindings, execution, receipts, approved, signals };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

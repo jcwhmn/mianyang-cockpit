@@ -11,6 +11,7 @@ import {
   fallbackDoneKey,
   hourBucket,
   dayBucket,
+  mtCleanKey,
   proposalKey,
   qaRunKey,
   reworkKey,
@@ -266,6 +267,10 @@ export function judgeTicket(ticket, ctx = {}) {
         ticket: num, substate: "mt-pass", priority: "P1", owner: "aux", action: "create-pr",
         key: createPrKey(num, ticket.headSha ?? ticket.pr?.headSha ?? "nosha"),
         detail: "手测通过 comment:回派原开发者→建 PR",
+      }));
+      out.push(finding({
+        ticket: num, substate: "mt-clean", priority: "P2", owner: "准备会话", action: "mt-clean",
+        key: mtCleanKey(num), detail: "手测通过后清理",
       }));
     } else if (!commentHas(comments, /已准备/) && !commentHas(comments, /mt-prep/)) {
       out.push(finding({

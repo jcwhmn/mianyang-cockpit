@@ -120,3 +120,17 @@ node --test flow-engine/*.test.mjs
 
 口径见 `D:/obsidian/projects/mianyang/flow-engine-S6-signals.md`。
 
+
+## S7 developer 会话化 `wake-dev` / `mt-<票>`
+
+- `actions/wake-dev.mjs`：消费 `state.signals[ticket].next`（`impl` / `revise-spec`）与 judge 的 `wake-dev` findings（`qa-rework`→rework、`ci-red`→fix-ci、`conflict`→fix-conflict），以及 `In Progress` 且 worktree 已备但分支无 spec/实现的 `spec-draft`；命令 `pi --print --session-id dev-<票> "<阶段指令>"`，cwd=该票 worktree；每阶段 prompt 钉死边界（§5.3），幂等键 spec 轮次用 `wake-dev:<票>:<stage>:v<n>`（不复用 `spec:<票>:v<n>`）。
+- `actions/wake-mt.mjs`：`mt-prep-request`（ask 审批后）拉 `mt-<票>` 做手测准备（起 server/造数据带票号/手测卡）；Manual Test「通过」追加 `mt-clean` auto 动作拉同 session 清理。
+- 并发隔离：session 粒度=票、boss 无当前票、finding/next 全带 ticket；找不到 worktree 则 `skipped:no-worktree`（不猜路径、保留 next 重试）。
+
+```bash
+cd D:/code/mianyang
+node flow-engine/main.mjs --dry-run --once --verbose   # 只列 planned,不 spawn/不写 state
+node --test flow-engine/*.test.mjs
+```
+
+口径见 `D:/obsidian/projects/mianyang/flow-engine-S7-dev-session.md`。

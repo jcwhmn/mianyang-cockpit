@@ -77,7 +77,7 @@ test("J7:Manual Test 待分诊/通过/已准备", () => {
   const triage = judge(base([ticket({ status: "Manual Test" })]));
   assert.deepEqual(substates(triage), ["mt-triage"]);
   const pass = judge(base([ticket({ status: "Manual Test", comments: [{ body: "通过" }] })]));
-  assert.deepEqual(substates(pass), ["mt-pass"]);
+  assert.deepEqual(substates(pass), ["mt-pass", "mt-clean"]);
   const ready = judge(base([ticket({ status: "Manual Test", comments: [{ body: "已准备" }] })]));
   assert.deepEqual(substates(ready), ["mt-pending"]);
 });
