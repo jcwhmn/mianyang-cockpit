@@ -1,8 +1,9 @@
 // MIANYANG-24(spec flow-engine-S4-actions.md §2):动作步骤统一外壳 —— 幂等键/airborne/台账。
 import { abortAction, appendLedger, beginAction, finishAction, isDone } from "../state.mjs";
 
-export async function runStep(ctx, { key, intent, ticket, action, run }) {
+export async function runStep(ctx, { key, intent, ticket, action, tier, run }) {
   const { state, log, dryRun, now, ledgerFile } = ctx;
+  const stepTier = tier ?? ctx.tier ?? "auto";
   if (isDone(state, key)) {
     log?.(`[auto] ${key} skip already-done`);
     return { status: "done", cached: true };
@@ -30,12 +31,12 @@ export async function runStep(ctx, { key, intent, ticket, action, run }) {
     }
     const result = res?.result ?? "ok";
     const revert = res?.revert ?? "";
-    finishAction(state, key, { result, revert, ticket, action, tier: "auto", ms }, now);
+    finishAction(state, key, { result, revert, ticket, action, tier: stepTier, ms }, now);
     appendLedger(ledgerFile, {
       at: new Date(now).toISOString(),
       ticket,
       action,
-      tier: "auto",
+      tier: stepTier,
       key,
       ms,
       result,
@@ -50,7 +51,7 @@ export async function runStep(ctx, { key, intent, ticket, action, run }) {
       at: new Date(now).toISOString(),
       ticket,
       action,
-      tier: "auto",
+      tier: stepTier,
       key,
       ms,
       result: "error",

@@ -88,7 +88,7 @@ runner-qa、agent-pi、notify-slack）。口径见 `D:/obsidian/projects/mianyan
 
 三个 auto 动作：`create-pr`、`close-chain`（merged 后收口 6 步）、`worktree-clean`；每步先写
 `airborne` intent 再执行，成功移入 `state.json` actions + 追加台账 `actions.jsonl`（含 revert 命令）。
-`merge-pr` 仍为 `never`；`ask` 只打印卡片占位（Slack bot 归 MIANYANG-25）。
+`merge-pr` 仍为 `never`；`ask` 卡片与回执见 S5。
 
 ```bash
 cd D:/code/mianyang
@@ -97,3 +97,17 @@ node --test flow-engine/*.test.mjs
 ```
 
 口径见 `D:/obsidian/projects/mianyang/flow-engine-S4-actions.md`。
+
+## S5 Slack 卡片 / ask 回执 `ask-cards.mjs` + `notify-slack.mjs`
+
+- `ask-cards.mjs`：决策卡格式（`[#id] ask/never ...` + 影响 + 回退 + 回执格式）与回执解析（只认 thread 内 `#id 同意/跳过` 或 ✅/❌ reaction）；缺 revert 自动升 `never`。
+- `notify-slack.mjs`：bot API `chat.postMessage` 一票一 thread；四类分投 `action/flow/alert/stats`；缺 bot token 降级 webhook 单向发字（token 永不落日志/状态）。
+- `ask` 生命周期：状态写入 `state.json` 的 `asks`；超时 `limits.askTimeoutHours`（缺省 4）仅提醒一次、不自动执行；同意后执行（当前 `fallback-done`）并记台账 `tier:"ask"` + revert。
+
+```bash
+cd D:/code/mianyang
+node flow-engine/main.mjs --dry-run --once --verbose   # 卡片 planned,不发 Slack/不写 state
+node --test flow-engine/*.test.mjs
+```
+
+配置：`notify.tokenFile`（默认 `D:/data/mianyang/slack-app-tokens.json`，键 `botToken`）、`channelActions/channelOps/channelStats`（须填真实 channel ID，现 yaml 里 `C_ACT/C_OPS/C_STATS` 是占位）、`webhookFile`。口径见 `D:/obsidian/projects/mianyang/flow-engine-S5-slack-cards.md`。

@@ -1,14 +1,241 @@
-// MIANYANG-24:执行器 —— 按 policy 档位只执行 auto 动作,ask/never 只列计划。
+// MIANYANG-24/25:执行器 —— auto 按 policy 执行;ask/never 发决策卡、收 Slack 回执、审批后执行。
 import { validatePolicy, tierOf } from "../policy.mjs";
+import { formatAskCard, parseReceipts, resolveAskTier } from "../ask-cards.mjs";
 import { closeChain } from "./close-chain.mjs";
 import { createPr } from "./create-pr.mjs";
 import { worktreeClean } from "./worktree-clean.mjs";
+import { fallbackDone } from "./fallback-done.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
   "create-pr": createPr,
   "worktree-clean": worktreeClean,
+  "fallback-done": fallbackDone,
 };
+
+const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
+
+function nextAskId(state) {
+  return Math.max(0, ...Object.values(state.asks ?? {}).map((a) => Number(a.id) || 0)) + 1;
+}
+
+/** 动作的可回退命令;写不出 → 返回空串(由 resolveAskTier 升 never)。 */
+export function revertForFinding(finding, cfg = {}) {
+  if (typeof finding.revert === "string" && finding.revert.trim()) return finding.revert.trim();
+  const stages = cfg.stages ?? {};
+  const ticket = finding.ticket ?? "?";
+  switch (finding.action) {
+    case "fallback-done":
+      return `yz items move ${ticket} "${stages.review ?? "In Review"}"`;
+    case "close-duplicate":
+      return `yz items move ${ticket} "${stages.todo ?? "To Do"}"`;
+    case "rerun-ci":
+      return "无需回退(re-run 可重跑)";
+    case "mt-prep-request":
+      return `结束 mt-${ticket} 会话`;
+    default:
+      return "";
+  }
+}
+
+export function registerAsk(state, finding, { tier, revert = "", now = Date.now(), timeoutHours = 4 } = {}) {
+  state.asks ??= {};
+  const key = askKeyOf(finding);
+  if (state.asks[key]) return { ask: state.asks[key], created: false };
+  const finalTier = resolveAskTier(tier, revert);
+  const ticket = finding.ticket ?? null;
+  const detail = finding.detail || finding.substate || "";
+  const target = ticket ? `${ticket}（${detail}）` : detail || finding.action || "?";
+  const ask = {
+    id: nextAskId(state),
+    key,
+    ticket,
+    action: finding.action,
+    substate: finding.substate ?? null,
+    tier: finalTier,
+    target,
+    impact: finding.impact ?? `票当前 ${finding.substate ?? "待处理"}`,
+    revert: revert ?? "",
+    detail,
+    timeoutHours,
+    createdAt: new Date(now).toISOString(),
+    state: finalTier === "never" ? "never" : "pending",
+    messageTs: null,
+    channel: null,
+    decision: null,
+    decidedAt: null,
+    remindedAt: null,
+    executedAt: null,
+  };
+  state.asks[key] = ask;
+  return { ask, created: true };
+}
+
+async function handleAskFindings(findings, ctx) {
+  const policy = validatePolicy(ctx.cfg?.policy);
+  const planned = [];
+  const cards = [];
+  const notifier = ctx.adapters?.notifier;
+  const timeoutHours = Number(ctx.cfg?.limits?.askTimeoutHours ?? 4);
+  for (const f of findings) {
+    if (!f.action) continue;
+    const tier = tierOf(f.action, policy);
+    if (tier === "auto") continue;
+    planned.push({ key: f.key, action: f.action, tier, ticket: f.ticket });
+    // 未在 policy.ask/never 显式声明的动作按安全缺省 ask 只列计划,避免给每个低优先级 finding 发卡片
+    const explicit = policy.ask.includes(f.action) || policy.never.includes(f.action);
+    if (!explicit) {
+      ctx.log?.(`[ask ] ${f.action}:${f.ticket ?? "global"} 未在 policy.ask/never 显式声明,只列计划不发卡`);
+      continue;
+    }
+    if (ctx.dryRun) {
+      ctx.log?.(`[${tier === "ask" ? "ask " : "never"}] ${f.action}:${f.ticket ?? "global"} 卡片 planned`);
+      continue;
+    }
+    const revert = revertForFinding(f, ctx.cfg);
+    const { ask, created } = registerAsk(ctx.state, f, { tier, revert, now: ctx.now, timeoutHours });
+    if (!created) {
+      ctx.log?.(`[${ask.tier === "never" ? "never" : "ask "}] ${ask.key} 卡片已发 #${ask.id}(${ask.state}) skip`);
+      continue;
+    }
+    const text = formatAskCard({
+      id: ask.id,
+      tier: ask.tier,
+      action: ask.action,
+      target: ask.target,
+      ticket: ask.ticket,
+      impact: ask.impact,
+      revert: ask.revert,
+      detail: ask.detail,
+      timeoutHours,
+    });
+    if (notifier?.send) {
+      try {
+        const res = await notifier.send({ ticket: ask.ticket, category: "action", text, state: ctx.state });
+        ask.messageTs = res?.ts ?? null;
+        ask.channel = res?.channel ?? null;
+      } catch (e) {
+        ctx.log?.(`[warn] 卡片发送失败 ${ask.key}:${e.message ?? e}`);
+      }
+    }
+    ctx.saveState?.();
+    cards.push({ id: ask.id, key: ask.key, tier: ask.tier });
+    ctx.log?.(`[${ask.tier === "never" ? "never" : "ask "}] ${ask.key} card #${ask.id} ${ask.tier}`);
+  }
+  return { planned, cards };
+}
+
+async function remindExpiredAsks(ctx) {
+  const timeoutHours = Number(ctx.cfg?.limits?.askTimeoutHours ?? 4);
+  const timeoutMs = timeoutHours * 3600_000;
+  const notifier = ctx.adapters?.notifier;
+  const reminders = [];
+  for (const ask of Object.values(ctx.state.asks ?? {})) {
+    if (ask.tier !== "ask" || ask.state !== "pending" || ask.remindedAt) continue;
+    const created = Date.parse(ask.createdAt ?? "");
+    if (!Number.isFinite(created) || ctx.now - created < timeoutMs) continue;
+    if (ctx.dryRun) {
+      reminders.push({ id: ask.id, dry: true });
+      continue;
+    }
+    const text =
+      `[#${ask.id}] 提醒  ${ask.action}  ${ask.target}\n` +
+      `      超过 ${timeoutHours}h 未回执,默认不执行;回执:#${ask.id} 同意 / #${ask.id} 跳过`;
+    if (notifier?.send) {
+      try {
+        await notifier.send({ ticket: ask.ticket, category: "flow", text, state: ctx.state });
+      } catch (e) {
+        ctx.log?.(`[warn] 提醒发送失败 #${ask.id}:${e.message ?? e}`);
+      }
+    }
+    ask.remindedAt = new Date(ctx.now).toISOString();
+    reminders.push({ id: ask.id, ticket: ask.ticket });
+    ctx.log?.(`[ask ] #${ask.id} 超时 ${timeoutHours}h 仅提醒一次`);
+  }
+  if (reminders.length && !ctx.dryRun) ctx.saveState?.();
+  return reminders;
+}
+
+/** 轮询 Slack thread 回执:同意 → approved;跳过 → skipped;幂等只消费一次。 */
+export async function pollAskReceipts(ctx) {
+  const { state, adapters, log } = ctx;
+  if (ctx.dryRun) return [];
+  const notifier = adapters?.notifier;
+  const pending = Object.values(state.asks ?? {}).filter((a) => a.tier === "ask" && a.state === "pending");
+  if (!pending.length || !notifier?.fetchThread) return [];
+  const tickets = [...new Set(pending.map((a) => a.ticket).filter(Boolean))];
+  const cardByTs = {};
+  for (const a of Object.values(state.asks ?? {})) if (a.messageTs) cardByTs[a.messageTs] = a.id;
+  const updated = [];
+  for (const ticket of tickets) {
+    let messages = [];
+    try {
+      messages = (await notifier.fetchThread({ ticket, state })) ?? [];
+    } catch (e) {
+      log?.(`[warn] 读取 Slack thread ${ticket} 失败:${e.message ?? e}`);
+      continue;
+    }
+    for (const ev of parseReceipts(messages, { cardByTs })) {
+      const ask = pending.find((a) => a.id === ev.id && a.ticket === ticket && a.state === "pending");
+      if (!ask) continue;
+      ask.state = ev.verb === "approve" ? "approved" : "skipped";
+      ask.decision = ev.verb;
+      ask.decidedAt = new Date(ctx.now).toISOString();
+      ask.receipt = { source: ev.source, ts: ev.ts, userId: ev.userId ?? null };
+      updated.push({ id: ask.id, ticket, verb: ev.verb, source: ev.source });
+      log?.(`[ask ] #${ask.id} ${ticket} 回执 ${ev.verb}(${ev.source})`);
+    }
+  }
+  if (updated.length) ctx.saveState?.();
+  return updated;
+}
+
+/** 已同意的 ask → 调动作实现(台账 tier:"ask",revert 记入);无实现只标 no-impl。 */
+export async function executeApprovedAsks(ctx) {
+  const executed = [];
+  const approved = Object.values(ctx.state.asks ?? {}).filter((a) => a.tier === "ask" && a.state === "approved");
+  for (const ask of approved) {
+    const fn = ACTION_MAP[ask.action];
+    if (!fn) {
+      ctx.log?.(`[ask ] #${ask.id} ${ask.action} 无执行实现,跳过`);
+      executed.push({ id: ask.id, action: ask.action, status: "no-impl" });
+      if (!ctx.dryRun) {
+        ask.state = "no-impl";
+        ctx.saveState?.();
+      }
+      continue;
+    }
+    if (ctx.dryRun) {
+      executed.push({ id: ask.id, action: ask.action, status: "dry" });
+      continue;
+    }
+    const finding = {
+      ticket: ask.ticket,
+      action: ask.action,
+      key: ask.key,
+      substate: ask.substate,
+      detail: ask.detail,
+      revert: ask.revert,
+      tier: "ask",
+    };
+    try {
+      const res = await fn({ ...ctx, finding, tier: "ask" });
+      const status = res?.status ?? "done";
+      if (status === "done") {
+        ask.state = "executed";
+        ask.executedAt = new Date(ctx.now).toISOString();
+      }
+      executed.push({ id: ask.id, action: ask.action, status });
+      ctx.saveState?.();
+    } catch (e) {
+      ask.state = "error";
+      ctx.saveState?.();
+      log?.(`[ask ] #${ask.id} 执行失败:${e.message ?? e}`);
+      executed.push({ id: ask.id, action: ask.action, status: "error", error: String(e.message ?? e) });
+    }
+  }
+  return executed;
+}
 
 export async function executeActions(findings, ctx) {
   const policy = validatePolicy(ctx.cfg?.policy);
@@ -17,11 +244,7 @@ export async function executeActions(findings, ctx) {
   for (const f of findings) {
     if (!f.action) continue;
     const tier = tierOf(f.action, policy);
-    if (tier !== "auto") {
-      planned.push({ key: f.key, action: f.action, tier, ticket: f.ticket });
-      if (tier === "ask") ctx.log?.(`[ask ] ${f.action}:${f.ticket ?? "global"} 卡片待 MIANYANG-25`);
-      continue;
-    }
+    if (tier !== "auto") continue;
     const fn = ACTION_MAP[f.action];
     if (!fn) {
       planned.push({ key: f.key, action: f.action, tier, ticket: f.ticket, note: "no-auto-impl" });
@@ -34,5 +257,8 @@ export async function executeActions(findings, ctx) {
       executed.push({ key: f.key, action: f.action, ticket: f.ticket, status: "error", error: String(e.message ?? e) });
     }
   }
-  return { executed, planned, note: "MIANYANG-24" };
+  const asks = await handleAskFindings(findings, ctx);
+  planned.push(...asks.planned);
+  const reminders = await remindExpiredAsks(ctx);
+  return { executed, planned, cards: asks.cards, reminders, note: "MIANYANG-24/25" };
 }

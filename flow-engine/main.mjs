@@ -7,7 +7,7 @@ import { parseYamlSubset } from "./supervise.mjs";
 import { judge } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
 import { closeChainKey, isDone, loadState, saveState } from "./state.mjs";
-import { executeActions } from "./actions/index.mjs";
+import { executeActions, pollAskReceipts, executeApprovedAsks } from "./actions/index.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
@@ -239,15 +239,22 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
   const findings = decorate(judge(snapshot), cfg.policy);
   const text = formatFindings(snapshot, findings, opts);
   if (text) log(text);
-  const execution = await executeActions(findings, {
-    ...adapters, cfg, opts, snapshot, state: st, ledgerFile, now, log,
+  const ctx = {
+    ...adapters, cfg, opts, dryRun: Boolean(opts.dryRun), snapshot, state: st, ledgerFile, now, log,
     saveState: () => {
       if (!opts.dryRun) saveState(stateFile, st);
     },
-  });
+  };
+  const receipts = await pollAskReceipts(ctx);
+  const approved = await executeApprovedAsks(ctx);
+  const execution = await executeActions(findings, ctx);
   if (!opts.dryRun) saveState(stateFile, st);
   log(`(MIANYANG-24 执行:auto=${execution.executed.length} planned=${execution.planned.length})`);
-  return { snapshot, findings, execution };
+  log(
+    `(MIANYANG-25 卡片:cards=${execution.cards?.length ?? 0} receipts=${receipts.length} ` +
+      `approved=${approved.length} reminders=${execution.reminders?.length ?? 0})`,
+  );
+  return { snapshot, findings, execution, receipts, approved };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

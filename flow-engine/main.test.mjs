@@ -97,7 +97,13 @@ test("A4:agent-pi 命令构造 + spawn 注入;notify-slack stub", async () => {
   const stub = createStubNotifier();
   await stub.notify({ title: "x" });
   assert.equal(stub.sent.length, 1);
-  await assert.rejects(() => createNotifier({}).notify({ title: "x" }), /MIANYANG-25/);
+  const notifier = createNotifier(
+    { notify: { channelOps: "C_OPS" } },
+    { tokens: { botToken: "xoxb-test" }, fetch: async () => ({ ok: true, json: async () => ({ ok: true, ts: "1.2" }) }) },
+  );
+  const sent = await notifier.notify({ category: "alert", text: "x" });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.via, "slack");
 });
 
 test("A5:main CLI/config 解析;缺 policy.never 拒绝启动", () => {
