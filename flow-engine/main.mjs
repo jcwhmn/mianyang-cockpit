@@ -12,6 +12,7 @@ import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
+import { syncRecords } from "./record.mjs";
 import { createAgent } from "./adapters/agent-pi.mjs";
 import { createNotifier } from "./adapters/notify-slack.mjs";
 import { consumeSignals } from "./signals.mjs";
@@ -357,6 +358,16 @@ async function runRound({ cfg, adapters, opts = {}, now = Date.now(), log = cons
     `(MIANYANG-25 卡片:cards=${execution.cards?.length ?? 0} receipts=${receipts.length} ` +
       `approved=${approved.length} reminders=${execution.reminders?.length ?? 0})`,
   );
+  // MIANYANG-22:QA 留痕引擎侧写入 —— 每轮把新完成的 run 目录补一行 index.jsonl(只追加,失败不阻断)。
+  if (!opts.dryRun) {
+    const runsDir = cfg.automation?.runsDir;
+    try {
+      const n = syncRecords(runsDir, log);
+      if (n > 0) log(`(MIANYANG-22 留痕:补写 ${n} 轮 → index.jsonl)`);
+    } catch (e) {
+      log(`[warn] QA 留痕同步失败(不阻断):${e.message ?? e}`);
+    }
+  }
   const conv = (execution.executed ?? []).filter((e) =>
     ["wake-dev", "mt-prep-request", "mt-clean"].includes(e.action),
   );
