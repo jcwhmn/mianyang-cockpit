@@ -350,3 +350,42 @@ test("S7-8 runOnce 接线:state.signals.next 经 planWakeFindings 执行并记�
   assert.equal(saved.signals["YPJ-50"].next, null);
   assert.equal(saved.actions["wake-dev:YPJ-50:impl:v1"].state, "done");
 });
+
+test("S7-9 MIANYANG-37:spawn 起不来 → 落 failed + Slack 告警,不写 done(pid 为空同样算失败)", async () => {
+  const env = setup({ tickets: [wipTicket("YPJ-661")], worktrees: [{ path: "D:/wt-661", branch: "feat/YPJ-661-x" }] });
+  const alerts = [];
+  const failing = {
+    ...env.adapters,
+    agent: { buildCommand: () => ({}), spawnSession: async () => { throw new Error("spawn EINVAL"); } },
+    notifier: { fetchThread: async () => [], send: async (m) => alerts.push(m) },
+  };
+  const finding = { scope: "ticket", ticket: "YPJ-661", substate: "spec-draft", action: "wake-dev", key: "wake-dev:YPJ-661:spec-draft:v1", stage: "spec-draft", round: 1, tier: "auto" };
+  const ctx = env.ctx({ adapters: failing, dryRun: false });
+  const r = await executeActions([finding], ctx);
+  assert.equal(r.executed[0].status, "error");
+  assert.match(r.executed[0].error, /EINVAL/);
+  const key = "wake-dev:YPJ-661:spec-draft:v1";
+  assert.equal(env.state.actions[key], undefined, "失败不许写 done");
+  assert.equal(env.state.failed[key].attempts, 1);
+  assert.match(env.state.failed[key].error, /EINVAL/);
+  assert.equal(env.state.airborne[key], undefined);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].text, /YPJ-661/);
+  assert.match(alerts[0].text, /boss reset wake-dev:YPJ-661:spec-draft:v1/);
+
+  // 空 pid 也算失败
+  const env2 = setup({ tickets: [wipTicket("YPJ-662")], worktrees: [{ path: "D:/wt-662", branch: "feat/YPJ-662-x" }] });
+  const nullPid = { ...env2.adapters, agent: { buildCommand: () => ({}), spawnSession: async () => ({ pid: null }) } };
+  const ctx2 = env2.ctx({ adapters: nullPid, dryRun: false });
+  const r2 = await executeActions([{ ...finding, ticket: "YPJ-662", key: "wake-dev:YPJ-662:spec-draft:v1" }], ctx2);
+  assert.equal(r2.executed[0].status, "error");
+  assert.match(env2.state.failed["wake-dev:YPJ-662:spec-draft:v1"].error, /未返回 pid/);
+
+  // 修好后重试:清 failed 并落 done
+  const fixed = { ...env.adapters, notifier: failing.notifier };
+  const ctx3 = env.ctx({ adapters: fixed, dryRun: false });
+  const r3 = await executeActions([finding], ctx3);
+  assert.equal(r3.executed[0].status, "done");
+  assert.equal(env.state.failed[key], undefined);
+  assert.ok(env.state.actions[key]);
+});

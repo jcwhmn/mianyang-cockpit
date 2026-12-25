@@ -96,3 +96,33 @@ test("T5:threads/signals/counters/台账", () => {
   assert.equal(lines.length, 2);
   assert.equal(JSON.parse(lines[1]).key, "pr:YPJ-2:abc");
 });
+
+test("T9 MIANYANG-37:失败落 failed(清 airborne)、重试成功收敛、reset 清两条", async () => {
+  const { recordFailure, clearFailure } = await import("./state.mjs");
+  const s = emptyState();
+  assert.deepEqual(s.failed, {});
+  const key = "dispatch:YPJ-657";
+  assert.equal(beginAction(s, key, "dispatch YPJ-657").ok, true);
+  assert.ok(s.airborne[key]);
+  recordFailure(s, key, { error: "spawn EINVAL", ticket: "YPJ-657", action: "dispatch", intent: "dispatch YPJ-657" });
+  assert.equal(s.airborne[key], undefined);
+  assert.equal(s.failed[key].error, "spawn EINVAL");
+  assert.equal(s.failed[key].attempts, 1);
+  assert.equal(s.failed[key].intent, "dispatch YPJ-657");
+  // 再失败一次 → attempts 累加,不会因 failed 挡住重试
+  assert.equal(beginAction(s, key, "retry").ok, true);
+  recordFailure(s, key, { error: "again" });
+  assert.equal(s.failed[key].attempts, 2);
+  // 重试成功 → failed 收敛
+  assert.equal(beginAction(s, key, "retry2").ok, true);
+  finishAction(s, key, { result: "ok", ticket: "YPJ-657", action: "dispatch" });
+  assert.equal(s.failed[key], undefined);
+  assert.equal(isDone(s, key), true);
+  // reset 清 airborne + failed
+  beginAction(s, "wake-dev:YPJ-661:spec-draft:v1", "wake");
+  recordFailure(s, "x:1", { error: "boom" });
+  const r = clearFailure(s, "wake-dev:YPJ-661:spec-draft:v1");
+  assert.equal(r.ok, true);
+  assert.equal(r.hadAirborne, true);
+  assert.equal(clearFailure(s, "nope:1").ok, false);
+});

@@ -173,3 +173,19 @@ test("A6:runOnce 用 stub 适配器:判态+policy 装饰+不改任何票面", as
   assert.equal(only.tickets[0].number, "YPJ-1");
   assert.equal(only.wipCount, 1, "wipCount 按全部非 Done 票统计,不受 --only 影响");
 });
+
+test("A5 MIANYANG-37:agent-pi 等 spawn/error 事件 —— error 事件不返回 pid(空 pid 不许当成功)", async () => {
+  const EventEmitter = (await import("node:events")).EventEmitter;
+  const fake = (emitError) => {
+    const child = new EventEmitter();
+    child.pid = 777;
+    setImmediate(() => (emitError ? child.emit("error", new Error("spawn EINVAL")) : child.emit("spawn")));
+    return child;
+  };
+  const okAgent = createAgent({ agent: { bin: "pi" } }, { spawn: () => fake(false) });
+  const r = await okAgent.spawnSession({ sessionId: "dev-1", prompt: "p", cwd: "D:/w" });
+  assert.equal(r.pid, 777);
+
+  const badAgent = createAgent({ agent: { bin: "pi" } }, { spawn: () => fake(true) });
+  await assert.rejects(() => badAgent.spawnSession({ sessionId: "dev-2", prompt: "p", cwd: "D:/w" }), /EINVAL/);
+});

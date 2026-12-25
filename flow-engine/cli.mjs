@@ -6,12 +6,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildSnapshot, createLiveAdapters, formatFindings, loadConfig, resolveLedgerFile, resolveStateFile, runOnce } from "./main.mjs";
 import { judge } from "./judge.mjs";
 import { decorate } from "./policy.mjs";
-import { loadState, saveState } from "./state.mjs";
+import { clearFailure, loadState, saveState } from "./state.mjs";
 import { dispatch } from "./actions/dispatch.mjs";
 import { executeApprovedAsks } from "./actions/index.mjs";
 
 const DEFAULT_CONFIG = path.join(path.dirname(fileURLToPath(import.meta.url)), "project.yangzhou.yaml");
-const VERBS = ["status", "dispatch", "asks", "ok", "skip", "comment", "run"];
+const VERBS = ["status", "dispatch", "asks", "ok", "skip", "comment", "run", "reset"];
 
 const USAGE = `用法: boss <verb> [参数] [--config <yaml>]
   status                                    只读:当前非 Done 票 + 子状态
@@ -20,7 +20,8 @@ const USAGE = `用法: boss <verb> [参数] [--config <yaml>]
   ok <id> [<id>...]                         批准卡片并执行
   skip <id> [<id>...]                       跳过卡片
   comment <票> <文本...>                    写票面评论(信号入口)
-  run [--dry-run]                           跑一轮完整循环`;
+  run [--dry-run]                           跑一轮完整循环
+  reset <key> [<key>...]                    清失败/airborne(reset 后原命令重跑即可)`;
 
 export function parseBossArgs(argv) {
   const out = { verb: null, args: [], only: null, assign: null, dryRun: false, config: DEFAULT_CONFIG, text: [] };
@@ -72,7 +73,17 @@ async function verbStatus(cfg, adapters, opts, log) {
   const counts = {};
   for (const t of snapshot.tickets) counts[t.status] = (counts[t.status] ?? 0) + 1;
   line(`票(${snapshot.tickets.length}): ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(" ") || "无"}`);
-  return finish("status", { ok: true, tickets: snapshot.tickets.length, findings: findings.length });
+  // MIANYANG-37:失败必须可见
+  const failed = Object.entries(state.failed ?? {});
+  if (failed.length) {
+    line(`失败(${failed.length}):`);
+    for (const [key, f] of failed) {
+      line(`  ${key} 次数=${f.attempts ?? 1} at=${f.at ?? "?"} — ${String(f.error ?? "").split("\n")[0]}`);
+    }
+  } else {
+    line("失败(0)");
+  }
+  return finish("status", { ok: true, tickets: snapshot.tickets.length, findings: findings.length, failed: failed.map(([key]) => key) });
 }
 
 async function verbDispatch(cfg, adapters, opts, log) {
@@ -133,6 +144,23 @@ async function verbDecide(cfg, verb, ids) {
   return finish(verb, { ok: true, ids: changed });
 }
 
+async function verbReset(cfg, keys) {
+  if (!keys.length) {
+    line("用法: boss reset <key> [<key>...](key 见 boss status 的「失败」段)");
+    return 2;
+  }
+  const stateFile = resolveStateFile(cfg);
+  const state = loadState(stateFile);
+  const done = [];
+  for (const key of keys) {
+    const r = clearFailure(state, key);
+    line(r.ok ? `#${key} 已清(airborne=${r.hadAirborne} failed=${r.hadFailed})` : `#${key} 无记录`);
+    if (r.ok) done.push(key);
+  }
+  if (done.length) saveState(stateFile, state);
+  return finish("reset", { ok: done.length > 0, keys: done }, done.length ? 0 : 1);
+}
+
 async function verbComment(cfg, adapters, args) {
   const [ticket, ...rest] = args;
   const text = rest.join(" ");
@@ -172,6 +200,8 @@ async function main() {
       return verbDecide(cfg, opts.verb, opts.args);
     case "comment":
       return verbComment(cfg, adapters, opts.args);
+    case "reset":
+      return verbReset(cfg, opts.args);
     case "run": {
       const state = loadState(resolveStateFile(cfg));
       await runOnce({ cfg, adapters, opts: { dryRun: opts.dryRun }, state, log });

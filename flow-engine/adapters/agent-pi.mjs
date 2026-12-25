@@ -9,6 +9,15 @@ export function buildAgentCommand(cfg, { sessionId, prompt, cwd } = {}) {
   return { bin: cfg.agent?.bin ?? "pi", args, cwd: cwd ?? null };
 }
 
+/** MIANYANG-37:等 Node 的 spawn/error 事件 —— EINVAL 这类失败不返回 pid(null)。 */
+function awaitPid(child) {
+  if (typeof child?.once !== "function") return Promise.resolve(child?.pid ?? null);
+  return new Promise((resolve, reject) => {
+    child.once("spawn", () => resolve(child.pid ?? null));
+    child.once("error", reject);
+  });
+}
+
 export function createAgent(cfg, deps = {}) {
   const spawnImpl = deps.spawn ?? spawn;
   return {
@@ -19,7 +28,8 @@ export function createAgent(cfg, deps = {}) {
     async spawnSession(opts) {
       const cmd = buildAgentCommand(cfg, opts);
       const child = spawnImpl(cmd.bin, cmd.args, { cwd: cmd.cwd ?? undefined, stdio: "ignore" });
-      return { pid: child?.pid ?? null, command: cmd };
+      const pid = await awaitPid(child);
+      return { pid, command: cmd };
     },
   };
 }

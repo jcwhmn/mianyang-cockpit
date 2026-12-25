@@ -141,3 +141,62 @@ test("C1 parseBossArgs:verb/参数/开关", () => {
   assert.equal(parseBossArgs(["nope"]).usage, true);
   assert.equal(parseBossArgs(["--help"]).usage, true);
 });
+test("D8 MIANYANG-37:--only 显式重试不被已建分支/worktree 挡住;自动挑票口径不变", async () => {
+  const withBranch = snapshotOf([ticket({ number: "YPJ-657", gitRefs: [{ kind: "branch", ref: "feat/YPJ-657-dev" }] })]);
+  // 自动挑票(无 --only)仍然跳过
+  const auto = await selectDispatchCandidate(withBranch, { cfg, opts: {} });
+  assert.equal(auto.skip, "no-candidate");
+  // --only 放行
+  const only = await selectDispatchCandidate(withBranch, { cfg, opts: { only: "YPJ-657" } });
+  assert.equal(only.ticket?.number, "YPJ-657");
+  // worktree 已存在也不再挡 --only
+  const withWt = ctxOf({ adapters: { vcs: vcs([{ path: "D:/code/yangzhou-wt-657", branch: "feat/YPJ-657-dev" }]), tracker: {} } });
+  const only2 = await selectDispatchCandidate(snapshotOf([ticket({ number: "YPJ-657" })]), { cfg, opts: { only: "YPJ-657" }, ctx: withWt });
+  assert.equal(only2.ticket?.number, "YPJ-657");
+});
+
+test("D9 MIANYANG-37:createBranch 409 / worktree already exists 视作已建(幂等放行)", async () => {
+  const calls = [];
+  const ctx = ctxOf({
+    adapters: {
+      vcs: {
+        listWorktrees: async () => [],
+        fetchBranch: async (b) => calls.push(`fetch:${b}`),
+        worktreeAdd: async () => {
+          throw new Error("fatal: 'D:/code/yangzhou-wt-658' already exists");
+        },
+      },
+      tracker: {
+        createBranch: async () => {
+          throw new Error("yz items branch YPJ-658 feat/YPJ-658-dev --base main 失败: [POST /api/items/x/branches] 409:分支已存在(server=http://localhost:8080)");
+        },
+        setStatusByName: async () => calls.push("status"),
+      },
+    },
+  });
+  const res = await dispatchTicket(ctx, { ticket: ticket({ number: "YPJ-658", itemId: "id-658" }) });
+  assert.equal(res.status, "done");
+  assert.deepEqual(calls, ["fetch:feat/YPJ-658-dev", "status"]);
+  // 真失败(非 409)仍然抛错并落 failed
+  const bad = ctxOf({
+    adapters: {
+      vcs: vcs(),
+      tracker: {
+        createBranch: async () => {
+          throw new Error("spawn EINVAL");
+        },
+        setStatusByName: async () => {},
+      },
+    },
+  });
+  await assert.rejects(() => dispatchTicket(bad, { ticket: ticket({ number: "YPJ-659" }) }), /EINVAL/);
+  assert.equal(bad.state.failed["dispatch:YPJ-659"].attempts, 1);
+  assert.equal(bad.state.airborne["dispatch:YPJ-659"], undefined);
+});
+
+test("C2 parseBossArgs:reset verb 与 key 参数", () => {
+  const a = parseBossArgs(["reset", "dispatch:YPJ-657", "wake-dev:YPJ-661:spec-draft:v1"]);
+  assert.equal(a.verb, "reset");
+  assert.deepEqual(a.args, ["dispatch:YPJ-657", "wake-dev:YPJ-661:spec-draft:v1"]);
+  assert.equal(a.usage, undefined);
+});

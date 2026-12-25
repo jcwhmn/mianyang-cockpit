@@ -171,3 +171,19 @@ node flow-engine/main.mjs --once --log-detail full    # cycle.jsonl 带 findings
 ```
 
 口径见 `D:/obsidian/projects/mianyang/flow-engine-S9-board-and-cycle-log.md`(驾驶舱摄取 = MIANYANG-35)。
+
+## S10 失败与恢复(`state.failed` / `boss reset` / boss 自愈)
+
+- **失败态**:动作抛错 → `runStep` 清 `airborne` 并写 `state.failed[key] = {at, error, attempts, ticket, action, intent}`;成功重试自动删除该条。`boss status` 末段列出所有失败键。
+- **重试**:`boss reset <key>` 清 `airborne`+`failed` 后**原命令重跑**即可 —— 分支已建(409)与 worktree 已存在都按幂等放行;`dispatch --only <票>` 显式指定时跳过「无分支/无 worktree」过滤,半成品票可重派(自动挑票口径不变)。
+- **会话起不来**:`agent-pi` 等 `spawn`/`error` 事件,pid 为空即抛错;`wake-dev` 发 Slack 告警并落 `failed`,**不再记 done**。
+- **boss 常驻自愈**:`main.mjs` 长循环写 `automation.boss.lockFile`(`{"pid":N}`,`--once` 不写);`node supervise.mjs --name boss` 读 `automation.boss`,`cycle.jsonl` mtime 当心跳,进程死则按上限重启。
+
+```bash
+cd D:/code/mianyang/flow-engine
+node cli.mjs status                 # 含「失败 N:key=... 次数=...」
+node cli.mjs reset dispatch:YPJ-657 # 清失败/airborne → 原命令重跑
+node supervise.mjs --name boss      # boss 常驻监护(心跳=cycle.jsonl)
+```
+
+口径见 `D:/obsidian/projects/mianyang/flow-engine-S8-boss-cli.md` §5。

@@ -1,5 +1,5 @@
 // MIANYANG-24(spec flow-engine-S4-actions.md §2):动作步骤统一外壳 —— 幂等键/airborne/台账。
-import { abortAction, appendLedger, beginAction, finishAction, isDone } from "../state.mjs";
+import { abortAction, appendLedger, beginAction, finishAction, isDone, recordFailure } from "../state.mjs";
 
 export async function runStep(ctx, { key, intent, ticket, action, tier, run }) {
   const { state, log, dryRun, now, ledgerFile } = ctx;
@@ -47,6 +47,9 @@ export async function runStep(ctx, { key, intent, ticket, action, tier, run }) {
     return { status: "done", ...res };
   } catch (e) {
     const ms = Date.now() - started;
+    const error = String(e.message ?? e).slice(0, 300);
+    // MIANYANG-37:失败落 state.failed(清 airborne),不再只 append 台账
+    recordFailure(state, key, { error, ticket, action, intent }, now);
     appendLedger(ledgerFile, {
       at: new Date(now).toISOString(),
       ticket,
@@ -56,7 +59,7 @@ export async function runStep(ctx, { key, intent, ticket, action, tier, run }) {
       ms,
       result: "error",
       revert: "",
-      error: String(e.message ?? e).slice(0, 300),
+      error,
     });
     ctx.saveState?.();
     log?.(`[auto] ${key} error ${e.message ?? e}`);

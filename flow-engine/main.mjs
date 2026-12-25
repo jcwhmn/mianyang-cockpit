@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MIANYANG-23(spec flow-engine-S3-skeleton.md):流程引擎骨架 —— 采集 + 判态 + 打印,执行层留空。
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
@@ -348,6 +348,18 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** MIANYANG-37:常驻进程写 lock(pid),supervise --name boss 靠它/pid 判活;--once 不写。 */
+function writeBossLock(cfg) {
+  const file = cfg.automation?.boss?.lockFile;
+  if (!file) return;
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  } catch (e) {
+    console.error(`[flow] 写 boss.lock 失败:${e.message ?? e}`);
+  }
+}
+
 async function main() {
   const argv = parseCliArgs(process.argv.slice(2));
   const opts = { ...argv, dryRun: argv.dryRun || process.env.FLOW_DRY === "1" };
@@ -358,6 +370,7 @@ async function main() {
     return;
   }
   const intervalMs = opts.intervalMs ?? cfg.automation?.supervise?.intervalMs ?? DEFAULT_INTERVAL_MS;
+  writeBossLock(cfg);
   for (;;) {
     try {
       await runOnce({ cfg, adapters, opts });

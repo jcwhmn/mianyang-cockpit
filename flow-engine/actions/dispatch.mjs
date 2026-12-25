@@ -47,9 +47,12 @@ export async function selectDispatchCandidate(snapshot, { cfg, opts = {}, ctx = 
   for (const t of pool) {
     if (t.blocked) continue;
     if ((t.blockedBy ?? []).length) continue;
+    // MIANYANG-37:--only 是显式重试(半成品票分支/worktree 已建),不过滤;自动挑票口径不变
     const branch = (t.gitRefs ?? []).find((g) => g.kind === "branch")?.ref ?? t.branch ?? null;
-    if (branch) continue;
-    const wt = await resolveTicketWorktree({ ...ctx, adapters: { ...(ctx.adapters ?? {}), vcs: ctx.adapters?.vcs } }, t);
+    if (branch && !opts.only) continue;
+    const wt = opts.only
+      ? null
+      : await resolveTicketWorktree({ ...ctx, adapters: { ...(ctx.adapters ?? {}), vcs: ctx.adapters?.vcs } }, t);
     if (wt) continue;
     return { ticket: t };
   }
@@ -85,9 +88,14 @@ export async function dispatchTicket(ctx, { ticket, assign = null, base = null }
     ticket: ticket.number,
     action: "dispatch",
     run: async () => {
-      await tracker.createBranch(ticket.number, branch, baseBranch);
+      // MIANYANG-37:重试幂等 —— 半成品票的分支/worktree 已建过就放行,不阻断重派
+      await tracker.createBranch(ticket.number, branch, baseBranch).catch((e) => {
+        if (!/409|已存在|已建|exists/i.test(String(e?.message ?? e))) throw e;
+      });
       await vcs.fetchBranch(branch);
-      await vcs.worktreeAdd({ path: wtPath, branch });
+      await vcs.worktreeAdd({ path: wtPath, branch }).catch((e) => {
+        if (!/already exists|已存在/i.test(String(e?.message ?? e))) throw e;
+      });
       if (assign) await tracker.assign(ticket.itemId, assign);
       await tracker.setStatusByName(ticket.itemId, stages.wip ?? "In Progress");
       return {

@@ -157,25 +157,36 @@ export function loadConfig(opts = {}) {
   const sup = auto.supervise ?? {};
   const probe = sup.queueProbe ?? {};
   const name = opts.name || "qa-runner";
-  const script = opts.cmd ? path.resolve(opts.cmd) : auto.qaScript;
-  const cwd = opts.cwd ? path.resolve(opts.cwd) : auto.qaCwd;
-  if (!script) throw new Error("缺少被守护脚本路径(automation.qaScript 或 --cmd)");
-  if (!cwd) throw new Error("缺少工作目录(automation.qaCwd 或 --cwd)");
+  // MIANYANG-37:boss 常驻监护读 automation.boss(心跳 = cycle.jsonl,无 QA 队列探针)
+  const boss = auto.boss ?? {};
+  const isBoss = name === "boss";
+  const script = opts.cmd ? path.resolve(opts.cmd) : isBoss ? boss.script : auto.qaScript;
+  const cwd = opts.cwd ? path.resolve(opts.cwd) : isBoss ? boss.cwd : auto.qaCwd;
+  if (!script) throw new Error("缺少被守护脚本路径(automation.qaScript / automation.boss.script 或 --cmd)");
+  if (!cwd) throw new Error("缺少工作目录(automation.qaCwd / automation.boss.cwd 或 --cwd)");
   const runsDir = auto.runsDir ? path.resolve(auto.runsDir) : "";
-  const queueUrl = opts.queueUrl !== undefined ? opts.queueUrl : probe.url;
+  const queueUrl = isBoss ? null : opts.queueUrl !== undefined ? opts.queueUrl : probe.url;
   return {
     name,
     script,
     cwd,
-    lockFile: opts.lockFile ? path.resolve(opts.lockFile) : path.join(runsDir, "qa-runner.lock"),
-    heartbeatFile: opts.heartbeatFile ? path.resolve(opts.heartbeatFile) : path.join(runsDir, "qa-runner.log"),
+    lockFile: opts.lockFile
+      ? path.resolve(opts.lockFile)
+      : isBoss
+        ? path.resolve(boss.lockFile)
+        : path.join(runsDir, "qa-runner.lock"),
+    heartbeatFile: opts.heartbeatFile
+      ? path.resolve(opts.heartbeatFile)
+      : isBoss
+        ? path.resolve(boss.heartbeatFile)
+        : path.join(runsDir, "qa-runner.log"),
     logFile:
       opts.logFile
         ? path.resolve(opts.logFile)
-        : sup.logFile || path.join("D:/data/mianyang/flow", root.project || "project", `supervise-${name}.log`),
+        : (isBoss ? boss.logFile : sup.logFile) || path.join("D:/data/mianyang/flow", root.project || "project", `supervise-${name}.log`),
     webhookFile: opts.webhookFile ? path.resolve(opts.webhookFile) : root.notify?.webhookFile,
     intervalMs: Number(opts.intervalMs ?? sup.intervalMs ?? 60_000),
-    staleMinutes: Number(opts.staleMin ?? sup.staleMinutes ?? root.limits?.ciHangMinutes ?? 30),
+    staleMinutes: Number(opts.staleMin ?? (isBoss ? boss.staleMinutes : sup.staleMinutes) ?? root.limits?.ciHangMinutes ?? 30),
     maxRestartsPerHour: Number(opts.maxRestarts ?? sup.maxRestartsPerHour ?? 3),
     idleRounds: Number(opts.idleRounds ?? sup.idleRounds ?? 3),
     idleMarker: sup.idleMarker || "idle poll",
