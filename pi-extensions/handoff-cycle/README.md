@@ -6,6 +6,18 @@
 /handoff-cycle 修 YPJ-58 的 QA 反馈
 ```
 
+可选 `--model=<login>`:换届后先切到指定 login 的模型再发接续消息(恢复那一轮就跑在新模型上):
+
+```
+/handoff-cycle --model=qianfan 修 YPJ-58 的 QA 反馈
+```
+
+- `zai` = glm-5.3-flash(默认,不传 flag 就不切,落回 pi 默认)
+- `agent-plan` = deepseek-v4.1-flash
+- `qianfan` = deepseek-v4.1-flash
+
+login 未配置登录时 setModel 返回 false,提示后继续用默认模型,换届不中断。
+
 ## 它做什么
 
 1. 在当前会话里跑 `/skill:handoff <焦点>`,让 handoff 技能把交接文档写到
@@ -22,6 +34,9 @@
   运行没启动（skill 未展开、模型不可用）时报错而不是静默卡住。
 - **失败要响亮**:handoff 没写出来(技能没跑、你按了 Esc)时**不换届**,因为这个动作会丢掉未记录的上下文。
 - **运行中拒绝**:`ctx.isIdle()` 为假时直接提示,避免把任务切成两半。
+- **切模型走 session_start**:`withSession` 拿到的 `pi` 属于旧会话,换届后已是 stale(调用即抛);
+  `ReplacedSessionContext` 没有 `setModel`。所以 `--model` 的模型先记在模块变量里,
+  由新会话的 `session_start`(早于 `withSession`)用新会话的 `pi` 落地。
 - **与自动接续扩展共存**:换届前把当前 handoff 的 mtime 写进 `.scratch/handoff/.resumed`,
   任何"启动时读 handoff"的扩展因此静默,新会话只会收到本命令这一条接续消息。
 

@@ -9,10 +9,31 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const HANDOFF = path.join(".scratch", "handoff", "CURRENT.md");
 const CONSUMED = path.join(".scratch", "handoff", ".resumed");
+
+// 换届要切到的模型:/handoff-cycle --model=<login> 设下,等新会话的 session_start 落地。
+let pendingModel: { login: string; model: Model<Api> } | undefined;
+
+// --model=<provider> 按登录账号选模型;不传 flag 则不动模型(落回 pi 默认)。
+const MODEL_PER_LOGIN: Record<string, string> = {
+	zai: "glm-5.3-flash",
+	"agent-plan": "deepseek-v4.1-flash",
+	qianfan: "deepseek-v4.1-flash",
+};
+
+/** Resolve a login's model from the registry; fall back to that provider's first model when the id is not in the catalogue. */
+function resolveLoginModel(ctx: ExtensionContext, login: string): Model<Api> | undefined {
+	const modelId = MODEL_PER_LOGIN[login];
+	if (!modelId) return undefined;
+	return (
+		ctx.modelRegistry.find(login, modelId) ??
+		ctx.modelRegistry.getAll().find((m) => m.provider === login)
+	);
+}
 
 /** Modification time of a file, undefined when it does not exist. */
 function version(file: string): number | undefined {
@@ -53,12 +74,36 @@ function waitRun(pi: ExtensionAPI, timeoutMs = 15000): Promise<void> {
 }
 
 export default function (pi: ExtensionAPI) {
+	// withSession 拿到的 pi 属于旧会话,换届后已 stale(调用即抛 stale);切模型只能落在新会话上。
+	// session_start 在新会话上触发,这里的 pi 是新会话的,而且早于 withSession。
+	pi.on("session_start", async (_event, sessionCtx) => {
+		const wanted = pendingModel;
+		pendingModel = undefined;
+		if (wanted && !(await pi.setModel(wanted.model))) {
+			sessionCtx.ui.notify(`${wanted.login} 未配置登录,继续用默认模型`, "warning");
+		}
+	});
+
 	pi.registerCommand("handoff-cycle", {
 		description: "写 handoff → 开新会话 → 在新会话里接续(参数 = 下一届的焦点)",
 		handler: async (args, ctx) => {
 			const handoff = path.join(ctx.cwd, HANDOFF);
 			const consumed = path.join(ctx.cwd, CONSUMED);
-			const focus = args.trim();
+			// --model=<login> 是命令自身的选项,不能混进焦点文本;未知的 login 在换届前就报错。
+			const modelFlag = args.match(/--model=(\S+)/);
+			const login = modelFlag?.[1];
+			if (login !== undefined && !(login in MODEL_PER_LOGIN)) {
+				ctx.ui.notify(`未知 login ${login}(可选:${Object.keys(MODEL_PER_LOGIN).join(", ")})`, "error");
+				return;
+			}
+			const nextModel = login === undefined ? undefined : resolveLoginModel(ctx, login);
+			if (login !== undefined && nextModel === undefined) {
+				ctx.ui.notify(`registry 里找不到 ${login} 的模型(该 login 未登录或无可用模型)`, "error");
+				return;
+			}
+			const focus = args
+				.replace(/--model=\S+\s*/, "")
+				.trim();
 
 			// Rotating mid-run would cut a task in half; the run also writes the handoff.
 			if (!ctx.isIdle()) {
@@ -87,13 +132,16 @@ export default function (pi: ExtensionAPI) {
 			fs.mkdirSync(path.dirname(consumed), { recursive: true });
 			fs.writeFileSync(consumed, String(after));
 
-			await ctx.newSession({
+			pendingModel = login !== undefined && nextModel !== undefined ? { login, model: nextModel } : undefined;
+			const result = await ctx.newSession({
 				parentSession: ctx.sessionManager.getSessionFile(),
-				withSession: async (next) =>
+				withSession: async (next) => {
 					await next.sendUserMessage(
 						`接续 ${HANDOFF} 的工作:先读它,再按里面的待办继续。${focus ? `本届重点:${focus}。` : ""}`,
-					),
+					);
+				},
 			});
+			if (result.cancelled) pendingModel = undefined;
 		},
 	});
 }
