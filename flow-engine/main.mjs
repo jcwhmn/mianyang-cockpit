@@ -276,6 +276,25 @@ export function resolveCycleFile(cfg, stateFile) {
   return path.join(path.dirname(stateFile), "cycle.jsonl");
 }
 
+/** MIANYANG-49(G3):wake-dev 一轮最多起 agent.maxSessions 个(原先无上限,QA 大面积返工可同时起 6 个)。 */
+export function capWakeFindings(list, max = 2) {
+  const limit = Number(max) > 0 ? Number(max) : 2;
+  let n = 0;
+  const kept = [];
+  const dropped = [];
+  for (const f of list) {
+    if (f.action === "wake-dev") {
+      if (n >= limit) {
+        dropped.push(f);
+        continue;
+      }
+      n++;
+    }
+    kept.push(f);
+  }
+  return { list: kept, dropped };
+}
+
 export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state } = {}) {
   const startedMs = Date.now();
   const stateFile = resolveStateFile(cfg);
@@ -294,9 +313,13 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
   };
   const signals = await consumeSignals(ctx);
   const wakeFindings = planWakeFindings({ snapshot, state: st });
+  const woke = capWakeFindings([...findings, ...wakeFindings], cfg.agent?.maxSessions ?? 2);
+  if (woke.dropped.length) {
+    log(`[wake] 本轮并发上限 maxSessions=${cfg.agent?.maxSessions ?? 2},暂缓 ${woke.dropped.length} 条(下轮再起):${woke.dropped.map((f) => f.ticket).join(",")}`);
+  }
   const receipts = await pollAskReceipts(ctx);
   const approved = await executeApprovedAsks(ctx);
-  const execution = await executeActions([...findings, ...wakeFindings], ctx);
+  const execution = await executeActions(woke.list, ctx);
   if (!opts.dryRun) saveState(stateFile, st);
   log(
     `(MIANYANG-26 信号:consumed=${signals.consumed.length} planned=${signals.planned.length} ` +
@@ -360,10 +383,36 @@ function writeBossLock(cfg) {
   }
 }
 
+/** MIANYANG-49(G4):单实例 —— boss.lock 里的 pid 还活着且不是自己 → 拒启(两个常驻会双倍 spawn)。 */
+export function anotherBossAlive(cfg, selfPid = process.pid) {
+  const file = cfg.automation?.boss?.lockFile;
+  if (!file) return 0;
+  let pid = 0;
+  try {
+    pid = Number(JSON.parse(readFileSync(file, "utf8")).pid) || 0;
+  } catch {
+    return 0;
+  }
+  if (!Number.isInteger(pid) || pid <= 0 || pid === selfPid) return 0;
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch (e) {
+    return e.code === "EPERM" ? pid : 0;
+  }
+}
+
 async function main() {
   const argv = parseCliArgs(process.argv.slice(2));
   const opts = { ...argv, dryRun: argv.dryRun || process.env.FLOW_DRY === "1" };
   const cfg = loadConfig(opts.config);
+  if (!opts.once) {
+    const alive = anotherBossAlive(cfg);
+    if (alive) {
+      console.error(`[flow] 已有 boss 常驻在跑(pid=${alive}),拒绝启动;先停它或等它退出(lock=${cfg.automation?.boss?.lockFile})`);
+      process.exit(1);
+    }
+  }
   const adapters = createLiveAdapters(cfg);
   if (opts.once) {
     await runOnce({ cfg, adapters, opts });

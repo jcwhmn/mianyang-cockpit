@@ -11,3 +11,6 @@ __pycache__/
 build/
 .kotlin/
 **/backend/*/bin/
+
+# Windows 测试残留:dispatch.test.mjs 用 "nul" 当 sink,Git Bash 下落成真文件
+flow-engine/nul

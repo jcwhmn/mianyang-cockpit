@@ -133,12 +133,16 @@ test("parseYamlSubset:读 project.yangzhou.yaml 的关键配置", () => {
 
 test("parseYamlSubset:MIANYANG-37 boss 监护读 automation.boss(心跳=cycle.jsonl,无队列探针)", () => {
   const cfg = loadConfig({ name: "boss", config: path.join(import.meta.dirname, "project.yangzhou.yaml") });
+  const qa0 = loadConfig({ config: path.join(import.meta.dirname, "project.yangzhou.yaml") });
   assert.equal(cfg.name, "boss");
   assert.match(cfg.script, /flow-engine[\\/]main\.mjs$/);
   assert.match(cfg.cwd, /flow-engine$/);
   assert.match(cfg.lockFile, /boss\.lock$/);
   assert.match(cfg.heartbeatFile, /cycle\.jsonl$/);
   assert.match(cfg.logFile, /supervise-boss\.log$/);
+  // MIANYANG-49:子进程输出落独立文件,不许写进 cycle.jsonl(否则驾驶舱按 JSONL 摄取会炸)
+  assert.match(cfg.childLogFile, /boss\.out\.log$/);
+  assert.equal(qa0.childLogFile, null);
   assert.equal(cfg.queueProbe, null);
   assert.equal(cfg.staleMinutes, 15);
   // qa-runner 口径不变

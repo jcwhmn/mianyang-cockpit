@@ -189,3 +189,27 @@ test("A5 MIANYANG-37:agent-pi 等 spawn/error 事件 —— error 事件不返�
   const badAgent = createAgent({ agent: { bin: "pi" } }, { spawn: () => fake(true) });
   await assert.rejects(() => badAgent.spawnSession({ sessionId: "dev-2", prompt: "p", cwd: "D:/w" }), /EINVAL/);
 });
+
+test("A6 MIANYANG-49:一轮 wake-dev 截断到 agent.maxSessions(其余暂缓,下轮再起)", async () => {
+  const { capWakeFindings, anotherBossAlive } = await import("./main.mjs");
+  const f = (t) => ({ ticket: t, action: "wake-dev", key: `wake-dev:${t}:spec-draft:v1` });
+  const list = [f("YPJ-1"), { ticket: "YPJ-2", action: "create-pr" }, f("YPJ-3"), f("YPJ-4"), f("YPJ-5")];
+  const r = capWakeFindings(list, 2);
+  assert.deepEqual(r.list.map((x) => x.ticket), ["YPJ-1", "YPJ-2", "YPJ-3"]);
+  assert.deepEqual(r.dropped.map((x) => x.ticket), ["YPJ-4", "YPJ-5"]);
+  assert.equal(capWakeFindings(list, 0).list.filter((x) => x.action === "wake-dev").length, 2, "0/非法回落 2");
+
+  // 单实例:lock 里 pid 活着 → 拒启;自己是同一 pid / 死 pid / 无 lock → 放行
+  const dir = mkdtempSync(path.join(tmpdir(), "flow-lock-"));
+  const lock = path.join(dir, "boss.lock");
+  const cfg = { automation: { boss: { lockFile: lock } } };
+  writeFileSync(lock, JSON.stringify({ pid: 999999 }));
+  assert.equal(anotherBossAlive(cfg), 0, "死 pid 不算在跑");
+  writeFileSync(lock, JSON.stringify({ pid: process.pid }));
+  assert.equal(anotherBossAlive(cfg), 0, "自己不算");
+  writeFileSync(lock, JSON.stringify({ pid: process.ppid }));
+  assert.equal(anotherBossAlive(cfg), process.ppid);
+  writeFileSync(lock, "not json");
+  assert.equal(anotherBossAlive(cfg), 0);
+  assert.equal(anotherBossAlive({ automation: {} }), 0);
+});

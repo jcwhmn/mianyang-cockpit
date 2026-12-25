@@ -36,6 +36,7 @@ automation:
     cwd: D:/code/mianyang/flow-engine
     lockFile: D:/data/mianyang/flow/yangzhou/boss.lock
     heartbeatFile: D:/data/mianyang/flow/yangzhou/cycle.jsonl
+    childLogFile: D:/data/mianyang/flow/yangzhou/boss.out.log   # 子进程 stdout/stderr(不许污染 cycle.jsonl)
     logFile: D:/data/mianyang/flow/yangzhou/supervise-boss.log
     staleMinutes: 15
 test:
@@ -60,8 +61,9 @@ notify:
   webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
-  auto: [close-chain, create-pr, qa-rework-notify, verify-ping, worktree-clean, wake-dev, mt-clean]
-  ask: [fallback-done, close-duplicate, rerun-ci, cross-line-status, mt-prep-request, spec-card]
+  # 只列有实现的动作(MIANYANG-49):无 ACTION_MAP 实现的不要写进来 —— 否则卡片是假按钮
+  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean]
+  ask: [fallback-done, mt-prep-request, spec-card]
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
   askTimeoutHours: 4                   # 卡片提醒一次,永不自动执行
