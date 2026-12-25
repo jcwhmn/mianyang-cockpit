@@ -27,8 +27,15 @@ export function createAgent(cfg, deps = {}) {
     },
     async spawnSession(opts) {
       const cmd = buildAgentCommand(cfg, opts);
-      const child = spawnImpl(cmd.bin, cmd.args, { cwd: cmd.cwd ?? undefined, stdio: "ignore" });
+      // MIANYANG-40:会话必须活过 boss 常驻进程 —— 不 detach 的话重启常驻会把正在干活的 agent 一起带走。
+      const child = spawnImpl(cmd.bin, cmd.args, {
+        cwd: cmd.cwd ?? undefined,
+        stdio: "ignore",
+        detached: true,
+        windowsHide: true,
+      });
       const pid = await awaitPid(child);
+      child.unref?.();
       return { pid, command: cmd };
     },
   };
