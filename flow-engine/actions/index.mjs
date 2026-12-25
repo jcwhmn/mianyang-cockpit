@@ -88,6 +88,7 @@ async function handleAskFindings(findings, ctx) {
   const policy = validatePolicy(ctx.cfg?.policy);
   const planned = [];
   const cards = [];
+  const undeclared = [];
   const notifier = ctx.adapters?.notifier;
   const timeoutHours = Number(ctx.cfg?.limits?.askTimeoutHours ?? 4);
   for (const f of findings) {
@@ -98,7 +99,9 @@ async function handleAskFindings(findings, ctx) {
     // 未在 policy.ask/never 显式声明的动作按安全缺省 ask 只列计划,避免给每个低优先级 finding 发卡片
     const explicit = policy.ask.includes(f.action) || policy.never.includes(f.action);
     if (!explicit) {
-      ctx.log?.(`[ask ] ${f.action}:${f.ticket ?? "global"} 未在 policy.ask/never 显式声明,只列计划不发卡`);
+      // MIANYANG-34:缺省不逐条喷(backlog/提案类刷屏),汇总一行;详情要 --verbose
+      if (ctx.opts?.verbose) ctx.log?.(`[ask ] ${f.action}:${f.ticket ?? "global"} 未在 policy.ask/never 显式声明,只列计划不发卡`);
+      else undeclared.push(`${f.action}:${f.ticket ?? "global"}`);
       continue;
     }
     if (ctx.dryRun) {
@@ -134,6 +137,15 @@ async function handleAskFindings(findings, ctx) {
     ctx.saveState?.();
     cards.push({ id: ask.id, key: ask.key, tier: ask.tier });
     ctx.log?.(`[${ask.tier === "never" ? "never" : "ask "}] ${ask.key} card #${ask.id} ${ask.tier}`);
+  }
+  if (undeclared.length && !ctx.opts?.verbose) {
+    const kinds = {};
+    for (const k of undeclared) {
+      const act = k.split(":")[0];
+      kinds[act] = (kinds[act] ?? 0) + 1;
+    }
+    const brief = Object.entries(kinds).map(([k, v]) => `${k}×${v}`).join(" ");
+    ctx.log?.(`[ask ] ${undeclared.length} 条未声明动作只列计划不发卡(${brief};--verbose 看逐条)`);
   }
   return { planned, cards };
 }

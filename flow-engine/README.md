@@ -156,3 +156,18 @@ node --test flow-engine/*.test.mjs
 `tracker.createBranch`(`yz items branch`,票面 gitRefs 不断链)→ `vcs.fetchBranch` → `vcs.worktreeAdd`
 → 可选 `assign` → `setStatusByName(In Progress)`;幂等键 `dispatch:<票>`。**只能由 CLI 触发**,不进
 `policy.auto`(否则每轮自动挑票)。口径见 `D:/obsidian/projects/mianyang/flow-engine-S8-boss-cli.md`。
+
+## S9 只看板 + 终端摘要 + 周期日志(`cycle.jsonl`)
+
+- **看板过滤**:`buildSnapshot` 只剔 `To Do` 的 backlog 票;「在看板」= `onBoard === true || sprintId ∈ active level-1 组`(与前端 YPJ-285 同口径)。实测:32 张非 Done → 7 张(看板)/ 25 张(backlog 隐)。
+- **终端摘要**:缺省每轮只出 `[cycle] 票 N(看板 B / backlog X 已隐) findings M(auto/ask/never)` + 动作/卡片行 + 四行汇总;每票明细与「未声明动作」逐条要 `--verbose`。
+- **周期日志**:每轮追加一行 JSONL 到 `<stateFile 同目录>/cycle.jsonl`(`D:/data/mianyang/flow/yangzhou/cycle.jsonl`),字段 `ts/project/ms/tickets/board/backlog/findings{total,bySubstate}/executed/planned/cards/receipts/signals/woken/warnings`;`--log-detail full` 追加 `findingsDetail[]`。dry-run 不落盘。
+
+```bash
+cd D:/code/mianyang
+node flow-engine/main.mjs --dry-run --once            # 摘要模式(≤8 行)
+node flow-engine/main.mjs --dry-run --once --verbose  # 逐票明细
+node flow-engine/main.mjs --once --log-detail full    # cycle.jsonl 带 findings 明细
+```
+
+口径见 `D:/obsidian/projects/mianyang/flow-engine-S9-board-and-cycle-log.md`(驾驶舱摄取 = MIANYANG-35)。

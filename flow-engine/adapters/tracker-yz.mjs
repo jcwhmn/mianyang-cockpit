@@ -60,6 +60,8 @@ export function createTracker(cfg, deps = {}) {
       return request("PATCH", `/api/items/${itemId}`, { statusItemId });
     },
     comment: (itemId, body) => request("POST", `/api/items/${itemId}/comments`, { body }),
+    /** MIANYANG-34:level-1 组(= sprint 语义);看板过滤靠 active 状态判定。 */
+    listSprints: () => request("GET", `/api/projects/${projectKey}/groups?level=1`),
     async assign(itemId, displayName) {
       const members = (await request("GET", "/api/members")) ?? [];
       const hit = members.find((m) => m.displayName === displayName);

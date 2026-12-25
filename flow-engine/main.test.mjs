@@ -115,7 +115,7 @@ test("A4:agent-pi 命令构造 + spawn 注入;notify-slack stub", async () => {
 test("A5:main CLI/config 解析;缺 policy.never 拒绝启动", () => {
   assert.deepEqual(parseCliArgs(["--once", "--dry-run", "--only", "YPJ-1", "--verbose"]), {
     once: true, dryRun: true, only: "YPJ-1", verbose: true,
-    config: parseCliArgs([]).config, intervalMs: null,
+    config: parseCliArgs([]).config, intervalMs: null, logDetail: "summary",
   });
   const dir = mkdtempSync(path.join(tmpdir(), "flow-cfg-"));
   const ok = path.join(dir, "ok.yaml");
@@ -139,7 +139,7 @@ test("A6:runOnce 用 stub 适配器:判态+policy 装饰+不改任何票面", as
   };
   let writes = 0;
   const items = [
-    { itemId: "i1", number: "YPJ-1", title: "a", status: "To Do", sprintId: null, assignee: null },
+    { itemId: "i1", number: "YPJ-1", title: "a", status: "To Do", sprintId: null, onBoard: true, assignee: null },
     { itemId: "i2", number: "YPJ-2", title: "b", status: "In Progress", assignee: "老大", branch: "feat/YPJ-2" },
   ];
   const adapters = {

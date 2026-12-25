@@ -330,7 +330,7 @@ test("S5-8:runOnce dryRun 零 Slack 发送/零 state/零台账(含 ask 卡路径
     automation: { stateFile, ledgerFile, supervise: { staleMinutes: 30, idleRounds: 3, idleMarker: "idle poll" } },
     policy: { auto: ["create-pr"], ask: ["fallback-done", "proposal"], never: ["merge-pr"] },
   };
-  const items = [{ itemId: "i1", number: "YPJ-1", title: "a", status: "To Do", sprintId: null, assignee: null }];
+  const items = [{ itemId: "i1", number: "YPJ-1", title: "a", status: "To Do", sprintId: null, onBoard: true, assignee: null }];
   const adapters = {
     tracker: {
       listTickets: async () => items,
