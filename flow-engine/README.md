@@ -68,3 +68,18 @@ node --test flow-engine/stats.test.mjs
 ```
 
 输出通过率/平均耗时/返工率/失败原因分布/单票历史/同 headSha flake 榜（均带样本数）。
+
+## S3 引擎骨架 `main.mjs`
+
+只采集 + 判态 + 打印，执行层留空（MIANYANG-24 起实现）；`--dry-run --once` 零副作用。
+
+```bash
+cd D:/code/mianyang
+node flow-engine/main.mjs --dry-run --once --verbose
+node flow-engine/main.mjs --dry-run --once --only YPJ-656
+node --test flow-engine/*.test.mjs
+```
+
+模块：`judge.mjs`（§4 子状态纯函数）、`policy.mjs`（auto/ask/never，缺省 ask）、
+`state.mjs`（幂等键/airborne/threads/signals/台账）、`adapters/`（tracker-yz、vcs-github、
+runner-qa、agent-pi、notify-slack）。口径见 `D:/obsidian/projects/mianyang/flow-engine-S3-skeleton.md`。

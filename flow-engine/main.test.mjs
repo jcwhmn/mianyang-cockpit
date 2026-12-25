@@ -1,0 +1,158 @@
+// MIANYANG-23:适配器(注入 stub)+ main 采集/判态/零副作用。
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createTracker } from "./adapters/tracker-yz.mjs";
+import { createVcs, normalizeChecks, parsePrList, parseWorktrees } from "./adapters/vcs-github.mjs";
+import { createRunner } from "./adapters/runner-qa.mjs";
+import { buildAgentCommand, createAgent } from "./adapters/agent-pi.mjs";
+import { createNotifier, createStubNotifier } from "./adapters/notify-slack.mjs";
+import { buildSnapshot, loadConfig, parseCliArgs, runOnce } from "./main.mjs";
+
+const NOW = Date.parse("2026-12-25T10:00:00Z");
+
+test("A1:tracker-yz 读接口走 REST+token;写方法留空拒绝", async () => {
+  const calls = [];
+  const tracker = createTracker(
+    { tracker: { server: "http://x", projectKey: "YPJ", sessionFile: "unused" } },
+    {
+      token: "tok",
+      fetch: async (url, init) => {
+        calls.push({ url, auth: init.headers.Authorization });
+        return { ok: true, status: 200, json: async () => [{ number: "YPJ-1" }] };
+      },
+    },
+  );
+  assert.deepEqual(await tracker.listTickets(), [{ number: "YPJ-1" }]);
+  assert.equal(calls[0].url, "http://x/api/projects/YPJ/items");
+  assert.equal(calls[0].auth, "Bearer tok");
+  await assert.rejects(() => tracker.setStatus("i1", "Done"), /MIANYANG-24/);
+  await assert.rejects(() => tracker.comment("i1", "x"), /MIANYANG-24/);
+});
+
+test("A2:vcs-github 解析 checks/PR/worktree 与 exec 注入", async () => {
+  assert.deepEqual(normalizeChecks([{ name: "web", status: "COMPLETED", conclusion: "SUCCESS" }]), { checksStatus: "success", failingChecks: [] });
+  assert.deepEqual(normalizeChecks([{ name: "web", status: "IN_PROGRESS", conclusion: "" }]), { checksStatus: "pending", failingChecks: [] });
+  assert.deepEqual(normalizeChecks([{ name: "web", status: "COMPLETED", conclusion: "FAILURE" }]), { checksStatus: "failure", failingChecks: ["web"] });
+  const prs = parsePrList(JSON.stringify([{
+    number: 622, state: "OPEN", isDraft: false, mergeable: "MERGEABLE", reviewDecision: "",
+    headRefName: "feat/x", headRefOid: "abc", url: "u",
+    statusCheckRollup: [{ name: "web", status: "COMPLETED", conclusion: "SUCCESS" }],
+  }]));
+  assert.equal(prs[0].checksStatus, "success");
+  assert.equal(prs[0].headSha, "abc");
+  assert.deepEqual(parseWorktrees("worktree D:/wt-22\nHEAD abc\nbranch refs/heads/feat/x\n\nworktree D:/main\ndetached\n"), [
+    { path: "D:/wt-22", branch: "feat/x", detached: false },
+    { path: "D:/main", branch: null, detached: true },
+  ]);
+
+  const seen = [];
+  const vcs = createVcs(
+    { vcs: { repo: "o/r", repoRoot: "D:/repo" } },
+    {
+      exec: async (cmd, args) => {
+        seen.push([cmd, ...args]);
+        if (cmd === "gh") return { stdout: "[]" };
+        if (args.includes("worktree")) return { stdout: "worktree D:/wt-9\nbranch refs/heads/feat/YPJ-9\n" };
+        return { stdout: "docs/spec/1.md\nsrc/a.kt\nsrc/a.kt\n" };
+      },
+    },
+  );
+  assert.deepEqual(await vcs.listPrs(), []);
+  assert.equal((await vcs.listWorktrees())[0].branch, "feat/YPJ-9");
+  assert.deepEqual(await vcs.branchFiles("feat/YPJ-9"), ["docs/spec/1.md", "src/a.kt"]);
+  assert.ok(seen.some((x) => x[0] === "gh" && x.includes("--repo")));
+  assert.ok(seen.some((x) => x[0] === "git" && x.includes("origin/main..feat/YPJ-9")));
+});
+
+test("A3:runner-qa 读 index.jsonl + 锁判活 + 心跳 idle 计数", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "runner-qa-"));
+  writeFileSync(path.join(dir, "index.jsonl"), JSON.stringify({ ticket: "YPJ-1", run: "r1", verdict: "create-pr" }) + "\n");
+  writeFileSync(path.join(dir, "qa-runner.lock"), JSON.stringify({ pid: process.pid }));
+  writeFileSync(path.join(dir, "qa-runner.log"), "[qa] idle poll…\n[qa] idle poll…\n");
+  const runner = createRunner({ automation: { runsDir: dir, supervise: { staleMinutes: 30, idleMarker: "idle poll" } } });
+  const s = await runner.snapshot(Date.now());
+  assert.equal(s.lockAlive, true);
+  assert.equal(s.idleCount, 2);
+  assert.equal(s.latestByTicket["YPJ-1"].verdict, "create-pr");
+  assert.equal(s.stale, false);
+});
+
+test("A4:agent-pi 命令构造 + spawn 注入;notify-slack stub", async () => {
+  const cmd = buildAgentCommand({ agent: { bin: "pi" } }, { sessionId: "dev-YPJ-1", prompt: "go", cwd: "D:/wt" });
+  assert.deepEqual(cmd, { bin: "pi", args: ["--print", "--session-id", "dev-YPJ-1", "go"], cwd: "D:/wt" });
+  let spawned = null;
+  const agent = createAgent({ agent: { bin: "pi" } }, { spawn: (bin, args, opts) => { spawned = { bin, args, opts }; return { pid: 42 }; } });
+  const r = await agent.spawnSession({ sessionId: "dev-1", prompt: "p", cwd: "D:/w" });
+  assert.equal(r.pid, 42);
+  assert.equal(spawned.bin, "pi");
+
+  const stub = createStubNotifier();
+  await stub.notify({ title: "x" });
+  assert.equal(stub.sent.length, 1);
+  await assert.rejects(() => createNotifier({}).notify({ title: "x" }), /MIANYANG-25/);
+});
+
+test("A5:main CLI/config 解析;缺 policy.never 拒绝启动", () => {
+  assert.deepEqual(parseCliArgs(["--once", "--dry-run", "--only", "YPJ-1", "--verbose"]), {
+    once: true, dryRun: true, only: "YPJ-1", verbose: true,
+    config: parseCliArgs([]).config, intervalMs: null,
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "flow-cfg-"));
+  const ok = path.join(dir, "ok.yaml");
+  writeFileSync(ok, "project: t\ntracker:\n  kind: yz-rest\nvcs:\n  kind: github\npolicy:\n  auto: [create-pr]\n  never: [merge-pr]\n");
+  const cfg = loadConfig(ok);
+  assert.equal(cfg.project, "t");
+  assert.deepEqual(cfg.policy.never, ["merge-pr"]);
+  const bad = path.join(dir, "bad.yaml");
+  writeFileSync(bad, "project: t\ntracker:\n  kind: yz-rest\nvcs:\n  kind: github\npolicy:\n  auto: []\n");
+  assert.throws(() => loadConfig(bad), /policy\.never/);
+});
+
+test("A6:runOnce 用 stub 适配器:判态+policy 装饰+不改任何票面", async () => {
+  const cfg = {
+    project: "YPJ",
+    stages: { todo: "To Do", wip: "In Progress", verify: "QA", manual: "Manual Test", review: "In Review", done: "Done" },
+    limits: { staleDays: 3 },
+    agent: { maxSessions: 2 },
+    automation: { supervise: { staleMinutes: 30, idleRounds: 3, idleMarker: "idle poll" } },
+    policy: { auto: ["close-chain"], ask: ["rerun-ci"], never: ["merge-pr"] },
+  };
+  let writes = 0;
+  const items = [
+    { itemId: "i1", number: "YPJ-1", title: "a", status: "To Do", sprintId: null, assignee: null },
+    { itemId: "i2", number: "YPJ-2", title: "b", status: "In Progress", assignee: "老大", branch: "feat/YPJ-2" },
+  ];
+  const adapters = {
+    tracker: {
+      listTickets: async () => items,
+      getItem: async (id) => (id === "i2" ? { ...items[1], gitRefs: [{ kind: "branch", ref: "feat/YPJ-2" }] } : items[0]),
+      listComments: async () => [],
+      setStatus: async () => { writes++; }, comment: async () => { writes++; }, assign: async () => { writes++; },
+    },
+    vcs: {
+      listPrs: async () => [],
+      listWorktrees: async () => [],
+      branchFiles: async () => ["docs/spec/0001-x.md"],
+    },
+    runner: {
+      snapshot: async () => ({ lockAlive: true, lastActivityMs: NOW, idleCount: 0, latestByTicket: {} }),
+    },
+  };
+  const logs = [];
+  const res = await runOnce({ cfg, adapters, opts: { dryRun: true }, now: NOW, log: (s) => logs.push(s) });
+  assert.equal(writes, 0);
+  assert.ok(res.findings.some((f) => f.ticket === "YPJ-1" && f.substate === "unassigned" && f.tier === "ask"));
+  assert.ok(res.findings.some((f) => f.ticket === "YPJ-2" && f.substate === "spec-pending-review"));
+  assert.equal(res.execution.executed.length, 0);
+  assert.ok(logs.join("\n").includes("(骨架:执行层留空"));
+
+  const only = await buildSnapshot({
+    cfg, ...adapters, opts: { only: "YPJ-1" }, now: NOW,
+  });
+  assert.equal(only.tickets.length, 1);
+  assert.equal(only.tickets[0].number, "YPJ-1");
+  assert.equal(only.wipCount, 1, "wipCount 按全部非 Done 票统计,不受 --only 影响");
+});

@@ -1,0 +1,316 @@
+// MIANYANG-23(spec flow-engine-S3-skeleton.md §3):票+PR+QA 快照 → 子状态 finding 列表。
+// 纯函数:不做任何 IO/写操作,不读时间(now 由快照传入)。
+import {
+  alertKey,
+  ciFlakeKey,
+  ciRedKey,
+  closeChainKey,
+  conflictKey,
+  createPrKey,
+  envKey,
+  fallbackDoneKey,
+  hourBucket,
+  dayBucket,
+  proposalKey,
+  qaRunKey,
+  reworkKey,
+  specKey,
+} from "./state.mjs";
+
+const PRIORITIES = { P0: 0, P1: 1, P2: 2, P3: 3, P4: 4 };
+const DEFAULT_STAGES = {
+  todo: "To Do",
+  wip: "In Progress",
+  verify: "QA",
+  manual: "Manual Test",
+  review: "In Review",
+  done: "Done",
+};
+
+function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "" }) {
+  return { scope, ticket, substate, priority, owner, action, key, detail, tier: null };
+}
+
+const bodyOf = (c) => String(c?.body ?? "");
+const lastOf = (arr) => (arr && arr.length ? arr[arr.length - 1] : null);
+
+function commentHas(comments, re) {
+  return (comments ?? []).some((c) => re.test(bodyOf(c)));
+}
+
+function lastQaComment(comments) {
+  const qa = (comments ?? []).filter((c) => bodyOf(c).includes("[QA Runner]"));
+  return lastOf(qa);
+}
+
+function runIdFromComment(comment, fallback) {
+  const m = /\.qa-runs[\\/]([^\s`)]+)/.exec(bodyOf(comment));
+  return m?.[1] ?? fallback ?? "unknown";
+}
+
+function specFlags(ticket) {
+  const spec = ticket.spec ?? {};
+  const files = ticket.branchFiles ?? [];
+  const hasSpecCommit = spec.hasSpecCommit ?? files.some((f) => String(f).startsWith("docs/spec/"));
+  const hasImplCommit =
+    spec.hasImplCommit ?? files.some((f) => !/^docs\//.test(String(f)) && !/^\.scratch\//.test(String(f)));
+  return { hasSpecCommit, hasImplCommit, approved: Boolean(spec.approved), round: Number(spec.round ?? 1), lastRejected: Boolean(spec.lastRejected) };
+}
+
+function prFinding(num, pr, ctx) {
+  const out = [];
+  if (!pr) {
+    const sha = ctx.headSha ?? "nosha";
+    out.push(finding({
+      ticket: num, substate: "no-pr", priority: "P1", owner: "aux", action: "create-pr",
+      key: createPrKey(num, sha), detail: `票在 ${ctx.stages.review} 且无 PR`,
+    }));
+    return out;
+  }
+  if (pr.state === "MERGED") {
+    const step = ticketCloseStep(pr);
+    out.push(finding({
+      ticket: num, substate: "merged-close", priority: "P1", owner: "aux", action: "close-chain",
+      key: closeChainKey(pr.number, step), detail: `PR #${pr.number} 已合并,收口第 ${step} 步起`,
+    }));
+    if (step === 3 && pr.closeSteps?.webhookDelivered === false) {
+      out.push(finding({
+        ticket: num, substate: "fallback-done", priority: "P1", owner: "me", action: "fallback-done",
+        key: fallbackDoneKey(num, pr.headSha ?? "nosha"), detail: "PR 已合并但 webhook 未推 Done(需核对)",
+      }));
+    }
+    return out;
+  }
+  if (pr.state === "CLOSED") {
+    out.push(finding({
+      ticket: num, substate: "pr-closed", priority: "P1", owner: "me", action: "pr-closed-card",
+      key: `pr-closed:${pr.number}`, detail: `PR #${pr.number} 已关闭未合并`,
+    }));
+    return out;
+  }
+  if (pr.isDraft) {
+    out.push(finding({ ticket: num, substate: "draft", priority: "P3", owner: "boss", detail: `PR #${pr.number} draft` }));
+  }
+  if (pr.mergeable === "CONFLICTING") {
+    out.push(finding({
+      ticket: num, substate: "conflict", priority: "P1", owner: "developer", action: "wake-dev",
+      key: conflictKey(pr.number, pr.headSha ?? "nosha"), detail: `PR #${pr.number} 冲突`,
+    }));
+  }
+  if (pr.checksStatus === "pending") {
+    out.push(finding({
+      ticket: num, substate: "ci-running", priority: "P3", owner: "boss", action: "observe-ci",
+      key: alertKey("ci-hang", pr.number, pruneBucket(ctx.now, ctx.limits.ciHangMinutes ?? 30)),
+      detail: `PR #${pr.number} CI 运行中`,
+    }));
+  } else if (pr.checksStatus === "failure") {
+    if (pr.checksFailureClass === "infra") {
+      out.push(finding({
+        ticket: num, substate: "ci-flake", priority: "P1", owner: "boss", action: "rerun-ci",
+        key: ciFlakeKey(pr.number, pr.checksRunId ?? pr.headSha ?? "run"), detail: `PR #${pr.number} 基建红(可 rerun)`,
+      }));
+    } else {
+      out.push(finding({
+        ticket: num, substate: "ci-red", priority: "P0", owner: "developer", action: "wake-dev",
+        key: ciRedKey(pr.number, pr.headSha ?? "nosha"),
+        detail: `PR #${pr.number} CI 红${pr.failingChecks?.length ? `: ${pr.failingChecks.join(",")}` : ""}`,
+      }));
+    }
+  }
+  if (pr.reviewDecision === "CHANGES_REQUESTED") {
+    out.push(finding({ ticket: num, substate: "changes-requested", priority: "P3", owner: "developer", detail: "changes requested" }));
+  }
+  if (pr.behind || pr.mergeable === "BEHIND") {
+    out.push(finding({
+      ticket: num, substate: "behind", priority: "P3", owner: "boss", action: "notify-behind",
+      key: alertKey("stale", pr.number, pruneBucket(ctx.now, 60)),
+      detail: `PR #${pr.number} 落后 main 无冲突`,
+    }));
+  }
+  if (pr.mergeable === "MERGEABLE" && pr.checksStatus === "success" && !pr.isDraft) {
+    out.push(finding({
+      ticket: num, substate: "green-ready", priority: "P3", owner: "me", action: "merge-pr",
+      key: `merge:${pr.number}:${pr.headSha ?? "nosha"}`, detail: `PR #${pr.number} 全绿待人工合并`,
+    }));
+  }
+  return out;
+}
+
+function ticketCloseStep(pr) {
+  const flags = pr.closeSteps ?? {};
+  if (flags.pulled === false) return 1;
+  if (flags.branchDeleted === false) return 2;
+  return 3;
+}
+
+function pruneBucket(now, minutes) {
+  const ms = Math.floor(Number(now || 0) / (minutes * 60_000)) * minutes * 60_000;
+  return new Date(ms).toISOString().slice(0, 13);
+}
+
+export function judgeTicket(ticket, ctx = {}) {
+  const stages = { ...DEFAULT_STAGES, ...(ctx.stages ?? {}) };
+  const limits = ctx.limits ?? {};
+  const num = ticket.number;
+  const status = ticket.status;
+  const comments = ticket.comments ?? [];
+  const branch = ticket.branch ?? (ticket.gitRefs ?? []).find((g) => g.kind === "branch")?.ref ?? null;
+  const headSha = ticket.headSha ?? ticket.pr?.headSha ?? "nosha";
+  const out = [];
+
+  if (status === stages.done) {
+    if (ticket.pr?.state === "OPEN") {
+      out.push(finding({
+        ticket: num, substate: "dual-truth", priority: "P2", owner: "boss", action: "cross-line-status",
+        key: `cross-line:${num}:${ticket.pr.number}`, detail: "票 Done 但 PR 仍 OPEN",
+      }));
+    }
+    if (ticket.worktreeResidual) {
+      out.push(finding({
+        ticket: num, substate: "worktree-clean", priority: "P2", owner: "aux", action: "worktree-clean",
+        key: ticket.pr?.number ? closeChainKey(ticket.pr.number, 5) : `worktree-clean:${num}`, detail: "票 Done 但 worktree 残留",
+      }));
+    }
+    return out;
+  }
+
+  if (status === stages.todo) {
+    if (!ticket.assignee) {
+      out.push(finding({
+        ticket: num, substate: "unassigned", priority: "P2", owner: "boss", action: "proposal",
+        key: proposalKey(num), detail: "To Do 未派工(提案)",
+      }));
+    }
+    if (!ticket.sprintId) {
+      out.push(finding({
+        ticket: num, substate: "no-sprint", priority: "P4", owner: "boss", action: "schedule-proposal",
+        key: `proposal:${num}:sprint`, detail: "To Do 无 sprint(排期提案)",
+      }));
+    }
+    if (ticket.blocked) {
+      out.push(finding({ ticket: num, substate: "blocked", priority: "P4", owner: "boss", action: "digest", key: `digest:${dayBucket(ctx.now)}:${num}`, detail: "blocked" }));
+    }
+    if (ticket.overdue) {
+      out.push(finding({ ticket: num, substate: "overdue", priority: "P4", owner: "boss", action: "digest", key: `digest:${dayBucket(ctx.now)}:${num}`, detail: "overdue" }));
+    }
+    if (ticket.assignee && !ticket.blocked) {
+      const wipLimit = ctx.wipLimit;
+      if (Number.isFinite(wipLimit) && ctx.wipCount >= wipLimit) {
+        out.push(finding({ ticket: num, substate: "wip-full", priority: "P1", owner: "boss", action: "report-wip", detail: `WIP 已满(${ctx.wipCount}/${wipLimit})` }));
+      } else {
+        out.push(finding({ ticket: num, substate: "ready", priority: "P1", owner: "developer", detail: "可开工(建分支→spec)" }));
+      }
+    }
+    return out;
+  }
+
+  if (status === stages.wip) {
+    const qaComment = lastQaComment(comments);
+    if (qaComment && /验证失败/.test(bodyOf(qaComment))) {
+      const runId = runIdFromComment(qaComment, ticket.qa?.run);
+      out.push(finding({
+        ticket: num, substate: "qa-rework", priority: "P0", owner: "developer", action: "wake-dev",
+        key: reworkKey(num, runId), detail: `QA 打回返工(${runId})`,
+      }));
+    }
+    const spec = specFlags(ticket);
+    const approved = spec.approved || commentHas(comments, /spec\s*通过/);
+    const round = spec.round;
+    if (spec.lastRejected) {
+      out.push(finding({
+        ticket: num, substate: "spec-revising", priority: "P1", owner: "developer", action: "wake-dev",
+        key: specKey(num, round), detail: `spec 第 ${round} 轮打回修改中`,
+      }));
+    } else if (spec.hasSpecCommit && !spec.hasImplCommit && !approved) {
+      out.push(finding({
+        ticket: num, substate: "spec-pending-review", priority: "P0", owner: "me", action: "spec-card",
+        key: specKey(num, round), detail: `spec v${round} 待过目(分支无实现 commit)`,
+      }));
+    }
+    const staleDays = Number(limits.staleDays ?? 3);
+    if (Number.isFinite(Number(ticket.daysSinceCommit)) && Number(ticket.daysSinceCommit) >= staleDays) {
+      out.push(finding({
+        ticket: num, substate: "stale", priority: "P2", owner: "boss", action: "nudge",
+        key: alertKey("stale", num, dayBucket(ctx.now)), detail: `In Progress ${ticket.daysSinceCommit} 天无 commit`,
+      }));
+    }
+    return out;
+  }
+
+  if (status === stages.verify) {
+    const sha = ticket.headSha ?? ticket.pr?.headSha ?? "nosha";
+    out.push(finding({
+      ticket: num, substate: "qa-queued", priority: "P2", owner: "QA", action: "qa-run",
+      key: qaRunKey(num, sha), detail: `QA 排队(branch=${branch ?? "无"})`,
+    }));
+    if (ticket.qa?.env === true) {
+      out.push(finding({
+        ticket: num, substate: "env-fault", priority: "P1", owner: "boss", action: "alert-env",
+        key: envKey(num, ticket.qa.run ?? "run"), detail: `QA 环境故障(${ticket.qa.run ?? "?"})`,
+      }));
+    }
+    return out;
+  }
+
+  if (status === stages.manual) {
+    const passed = comments.some((c) => bodyOf(c).trim() === "通过");
+    if (passed) {
+      out.push(finding({
+        ticket: num, substate: "mt-pass", priority: "P1", owner: "aux", action: "mt-pass",
+        key: `mt-pass:${num}`, detail: "手测通过 comment:查原开发者→回派→建 PR",
+      }));
+    } else if (!commentHas(comments, /已准备/) && !commentHas(comments, /mt-prep/)) {
+      out.push(finding({
+        ticket: num, substate: "mt-triage", priority: "P1", owner: "boss", action: "mt-prep-request",
+        key: `mt-triage:${num}`, detail: "Manual Test 待分诊(缺省转 me)",
+      }));
+    } else {
+      out.push(finding({ ticket: num, substate: "mt-pending", priority: "P3", owner: "boss", detail: "手测卡已发,待测" }));
+    }
+    return out;
+  }
+
+  if (status === stages.review) {
+    return prFinding(num, ticket.pr, { stages, limits, now: ctx.now, headSha });
+  }
+
+  return out;
+}
+
+export function judgeGlobal(snapshot, ctx) {
+  const out = [];
+  if (snapshot.qa?.stalled) {
+    out.push(finding({
+      scope: "global", ticket: null, substate: "qa-stalled", priority: "P0", owner: "watchdog",
+      action: "restart-qa", key: `qa-restart:${hourBucket(ctx.now)}`,
+      detail: `QA Runner 停摆(lockAlive=${snapshot.qa.lockAlive ?? "?"}, idles=${snapshot.qa.idleCount ?? 0})`,
+    }));
+  }
+  return out;
+}
+
+export function judge(snapshot) {
+  const stages = { ...DEFAULT_STAGES, ...(snapshot.stages ?? {}) };
+  const now = Date.parse(snapshot.now ?? "") || 0;
+  const tickets = snapshot.tickets ?? [];
+  const wipCount = snapshot.wipCount ?? tickets.filter((t) => t.status === stages.wip).length;
+  const ctx = {
+    stages,
+    limits: snapshot.limits ?? {},
+    wipLimit: snapshot.wipLimit ?? null,
+    wipCount,
+    now,
+  };
+  const out = [];
+  for (const t of tickets) out.push(...judgeTicket(t, ctx));
+  out.push(...judgeGlobal(snapshot, ctx));
+  out.sort((a, b) => {
+    const pa = PRIORITIES[a.priority] ?? 9;
+    const pb = PRIORITIES[b.priority] ?? 9;
+    if (pa !== pb) return pa - pb;
+    return String(a.ticket ?? "").localeCompare(String(b.ticket ?? "")) || String(a.substate).localeCompare(String(b.substate));
+  });
+  return out;
+}
+
+export { PRIORITIES };

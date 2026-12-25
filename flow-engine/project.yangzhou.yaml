@@ -9,6 +9,7 @@ tracker:
 vcs:
   kind: github
   repo: jcwhmn/yangzhou
+  repoRoot: D:/code/yangzhou         # 只读:worktree 列表 / 分支 spec commit 判定
   mainBranch: main
   headPrefix: "feat/"                  # 用于从分支名反推票号
 automation:

@@ -1,0 +1,142 @@
+// MIANYANG-23:judge 纯函数映射(§4 子状态)。
+import assert from "node:assert/strict";
+import test from "node:test";
+import { judge } from "./judge.mjs";
+
+const NOW = Date.parse("2026-12-25T10:00:00Z");
+const base = (tickets, extra = {}) => ({
+  now: new Date(NOW).toISOString(),
+  stages: { todo: "To Do", wip: "In Progress", verify: "QA", manual: "Manual Test", review: "In Review", done: "Done" },
+  limits: { staleDays: 3, ciHangMinutes: 30 },
+  wipLimit: 2,
+  tickets,
+  qa: { lockAlive: true, idleCount: 0, stalled: false, queueNonEmpty: false },
+  ...extra,
+});
+const ticket = (p) => ({ number: "YPJ-1", title: "t", status: "To Do", comments: [], ...p });
+const substates = (f) => f.map((x) => x.substate);
+
+test("J1:To Do 未派工/无 sprint/blocked/overdue/ready", () => {
+  const f = judge(base([
+    ticket({ number: "YPJ-1" }),
+    ticket({ number: "YPJ-2", assignee: "老大", sprintId: "s1", blocked: true, overdue: true }),
+    ticket({ number: "YPJ-3", assignee: "老大", sprintId: "s1" }),
+  ], { wipCount: 0 }));
+  assert.deepEqual(substates(f.filter((x) => x.ticket === "YPJ-1")), ["unassigned", "no-sprint"]);
+  assert.equal(f.find((x) => x.ticket === "YPJ-2" && x.substate === "blocked").priority, "P4");
+  assert.ok(f.find((x) => x.ticket === "YPJ-2" && x.substate === "overdue"));
+  assert.deepEqual(substates(f.filter((x) => x.ticket === "YPJ-3")), ["ready"]);
+});
+
+test("J2:To Do WIP 已满 → wip-full", () => {
+  const f = judge(base([ticket({ assignee: "老大", sprintId: "s1" })], { wipCount: 2, wipLimit: 2 }));
+  assert.deepEqual(substates(f), ["wip-full"]);
+});
+
+test("J3:In Progress 分支仅 spec commit 且未通过 → spec-pending-review(P0)", () => {
+  const f = judge(base([ticket({
+    status: "In Progress", assignee: "老大", branch: "feat/x",
+    branchFiles: ["docs/spec/0001-x.md"], comments: [],
+  })]));
+  assert.deepEqual(substates(f), ["spec-pending-review"]);
+  assert.equal(f[0].priority, "P0");
+  assert.equal(f[0].key, "spec:YPJ-1:v1");
+});
+
+test("J4:In Progress 有「spec 通过」→ 不再 pending;QA 失败 comment → qa-rework", () => {
+  const f = judge(base([ticket({
+    status: "In Progress", assignee: "老大", branch: "feat/x",
+    branchFiles: ["docs/spec/0001-x.md"],
+    comments: [{ body: "spec 通过" }, { body: "[QA Runner] 验证失败 e2e 红 .qa-runs/2026-12-25-1" }],
+  })]));
+  assert.ok(!f.some((x) => x.substate === "spec-pending-review"));
+  const rework = f.find((x) => x.substate === "qa-rework");
+  assert.equal(rework.key, "rework:YPJ-1:2026-12-25-1");
+  assert.equal(rework.priority, "P0");
+});
+
+test("J5:In Progress spec 打回 & 空转", () => {
+  const f = judge(base([ticket({
+    status: "In Progress", assignee: "老大", branch: "feat/x",
+    branchFiles: ["docs/spec/0001-x.md"], spec: { round: 2, lastRejected: true }, daysSinceCommit: 4,
+  })]));
+  assert.deepEqual(substates(f), ["spec-revising", "stale"]);
+  assert.equal(f.find((x) => x.substate === "spec-revising").key, "spec:YPJ-1:v2");
+});
+
+test("J6:QA 排队 + 最新留痕 env=true → env-fault", () => {
+  const f = judge(base([ticket({
+    status: "QA", branch: "feat/x", headSha: "sha1", qa: { run: "r1", env: true },
+  })]));
+  assert.deepEqual(substates(f), ["env-fault", "qa-queued"]);
+  assert.equal(f.find((x) => x.substate === "qa-queued").key, "qa:YPJ-1:sha1");
+  assert.equal(f.find((x) => x.substate === "env-fault").key, "env:YPJ-1:r1");
+});
+
+test("J7:Manual Test 待分诊/通过/已准备", () => {
+  const triage = judge(base([ticket({ status: "Manual Test" })]));
+  assert.deepEqual(substates(triage), ["mt-triage"]);
+  const pass = judge(base([ticket({ status: "Manual Test", comments: [{ body: "通过" }] })]));
+  assert.deepEqual(substates(pass), ["mt-pass"]);
+  const ready = judge(base([ticket({ status: "Manual Test", comments: [{ body: "已准备" }] })]));
+  assert.deepEqual(substates(ready), ["mt-pending"]);
+});
+
+test("J8:In Review 无 PR → no-pr", () => {
+  const f = judge(base([ticket({ status: "In Review", branch: "feat/x", headSha: "abc" })]));
+  assert.deepEqual(substates(f), ["no-pr"]);
+  assert.equal(f[0].key, "pr:YPJ-1:abc");
+});
+
+test("J9:In Review PR 各分支:全绿/CI red/CI infra/冲突/closed/merged", () => {
+  const green = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "MERGEABLE", checksStatus: "success", headSha: "sha9" } })]));
+  assert.deepEqual(substates(green), ["green-ready"]);
+  assert.equal(green[0].action, "merge-pr");
+
+  const red = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "BLOCKED", checksStatus: "failure", headSha: "sha9", failingChecks: ["web"] } })]));
+  assert.deepEqual(substates(red), ["ci-red"]);
+  assert.equal(red[0].key, "ci-red:9:sha9");
+
+  const infra = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", checksStatus: "failure", checksFailureClass: "infra", headSha: "sha9", checksRunId: "run7" } })]));
+  assert.deepEqual(substates(infra), ["ci-flake"]);
+  assert.equal(infra[0].key, "ci-flake:9:run7");
+  assert.equal(infra[0].action, "rerun-ci");
+
+  const conflict = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "CONFLICTING", checksStatus: "success", headSha: "sha9" } })]));
+  assert.deepEqual(substates(conflict), ["conflict"]);
+  assert.equal(conflict[0].key, "conflict:9:sha9");
+
+  const closed = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "CLOSED" } })]));
+  assert.deepEqual(substates(closed), ["pr-closed"]);
+
+  const merged = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "MERGED", headSha: "sha9", closeSteps: { webhookDelivered: false } } })]));
+  assert.deepEqual(substates(merged).sort(), ["fallback-done", "merged-close"]);
+  assert.equal(merged.find((x) => x.substate === "merged-close").key, "close:9:3");
+});
+
+test("J10:In Review PR pending/behind/changes-requested/draft", () => {
+  const pending = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "BLOCKED", checksStatus: "pending", headSha: "sha9", checksRunId: "run8" } })]));
+  assert.deepEqual(substates(pending), ["ci-running"]);
+  assert.equal(pending[0].tier, null);
+  const behind = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "BEHIND", checksStatus: "success", headSha: "sha9" } })]));
+  assert.deepEqual(substates(behind), ["behind"]);
+  const cr = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "BLOCKED", checksStatus: "success", reviewDecision: "CHANGES_REQUESTED", headSha: "sha9" } })]));
+  assert.deepEqual(substates(cr), ["changes-requested"]);
+  const draft = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", isDraft: true, mergeable: "BLOCKED", checksStatus: "pending", headSha: "sha9" } })]));
+  assert.ok(substates(draft).includes("draft"));
+});
+
+test("J11:Done 双真相源错位 + worktree 残留", () => {
+  const f = judge(base([ticket({ status: "Done", pr: { number: 9, state: "OPEN" }, worktreeResidual: true })]));
+  assert.deepEqual(substates(f), ["dual-truth", "worktree-clean"]);
+});
+
+test("J12:全局 QA 停摆 + 排序 P0 在前", () => {
+  const f = judge(base([
+    ticket({ number: "YPJ-2", assignee: "老大", sprintId: "s1" }),
+    ticket({ number: "YPJ-1", status: "QA" }),
+  ], { qa: { lockAlive: false, idleCount: 0, stalled: true } }));
+  assert.equal(f[0].priority, "P0");
+  assert.equal(f[0].substate, "qa-stalled");
+  assert.ok(f.some((x) => x.ticket === "YPJ-1" && x.substate === "qa-queued"));
+});

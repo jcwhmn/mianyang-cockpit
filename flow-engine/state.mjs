@@ -1,0 +1,138 @@
+// MIANYANG-23(spec flow-engine-S3-skeleton.md §5):幂等键 / 持久状态 / 崩溃一致性 / 台账。
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+export const AIRBORNE_TIMEOUT_MS = 10 * 60_000;
+
+export function emptyState() {
+  return { version: 1, actions: {}, airborne: {}, threads: {}, signals: {}, counters: {} };
+}
+
+function normalizeState(raw) {
+  const base = emptyState();
+  if (!raw || typeof raw !== "object") return base;
+  return {
+    ...base,
+    ...raw,
+    actions: raw.actions ?? {},
+    airborne: raw.airborne ?? {},
+    threads: raw.threads ?? {},
+    signals: raw.signals ?? {},
+    counters: raw.counters ?? {},
+  };
+}
+
+export function loadState(file) {
+  try {
+    return normalizeState(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    return emptyState();
+  }
+}
+
+export function saveState(file, state) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify(state, null, 1));
+  renameSync(tmp, file);
+}
+
+export function hourBucket(ms) {
+  return new Date(ms).toISOString().slice(0, 13);
+}
+
+export function dayBucket(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export const closeChainKey = (pr, step) => `close:${pr}:${step}`;
+export const createPrKey = (ticket, sha) => `pr:${ticket}:${sha}`;
+export const qaRunKey = (ticket, sha) => `qa:${ticket}:${sha}`;
+export const ciRedKey = (pr, sha) => `ci-red:${pr}:${sha}`;
+export const ciFlakeKey = (pr, runId) => `ci-flake:${pr}:${runId}`;
+export const conflictKey = (pr, sha) => `conflict:${pr}:${sha}`;
+export const reworkKey = (ticket, runId) => `rework:${ticket}:${runId}`;
+export const specKey = (ticket, round) => `spec:${ticket}:v${round}`;
+export const mtPrepKey = (ticket) => `mt-prep:${ticket}`;
+export const fallbackDoneKey = (ticket, prSha) => `fallback-done:${ticket}:${prSha}`;
+export const alertKey = (category, object, bucket) => `${category}:${object}:${bucket}`;
+export const proposalKey = (ticket) => `proposal:${ticket}`;
+export const dupKey = (ticket) => `dup:${ticket}`;
+export const envKey = (ticket, runId) => `env:${ticket}:${runId}`;
+
+export function isDone(state, key) {
+  return state.actions?.[key]?.state === "done";
+}
+
+/** §15.3 第 1 步:先写 intent(airborne),已 done 或 airborne 中同键则拒绝重复。 */
+export function beginAction(state, key, intent, now = Date.now()) {
+  if (state.actions?.[key]) return { ok: false, reason: "already-done", action: state.actions[key] };
+  if (state.airborne?.[key]) return { ok: false, reason: "airborne", airborne: state.airborne[key] };
+  state.airborne ??= {};
+  state.airborne[key] = { at: new Date(now).toISOString(), intent: intent ?? "" };
+  return { ok: true, key };
+}
+
+/** §15.3 第 2 步:执行成功 → 移入 actions,删 airborne。 */
+export function finishAction(state, key, { result = "ok", revert = "", ticket = null, action = null, tier = null, ms = 0 } = {}, now = Date.now()) {
+  const air = state.airborne?.[key];
+  if (!air) return { ok: false, reason: "no-airborne", key };
+  delete state.airborne[key];
+  state.actions ??= {};
+  state.actions[key] = {
+    at: new Date(now).toISOString(),
+    state: "done",
+    intent: air.intent,
+    result,
+    revert,
+    ticket,
+    action,
+    tier,
+    ms,
+  };
+  return { ok: true, action: state.actions[key] };
+}
+
+/** 启动扫描:超过 timeoutMs airborne 未完成 → 集合 stale(转 ask,不自动重放)。 */
+export function scanAirborne(state, now = Date.now(), timeoutMs = AIRBORNE_TIMEOUT_MS) {
+  const stale = [];
+  const active = [];
+  for (const [key, a] of Object.entries(state.airborne ?? {})) {
+    const at = Date.parse(a?.at);
+    const item = { key, ...a };
+    if (Number.isFinite(at) && now - at > timeoutMs) stale.push(item);
+    else active.push(item);
+  }
+  return { stale, active };
+}
+
+export function markAirborneAsk(state, now = Date.now(), timeoutMs = AIRBORNE_TIMEOUT_MS) {
+  const { stale } = scanAirborne(state, now, timeoutMs);
+  for (const s of stale) {
+    if (state.airborne?.[s.key]) state.airborne[s.key].needsAsk = true;
+  }
+  return stale;
+}
+
+export function setThread(state, ticket, ts) {
+  state.threads ??= {};
+  state.threads[ticket] = ts;
+}
+
+export function setSignal(state, ticket, patch) {
+  state.signals ??= {};
+  state.signals[ticket] = { ...(state.signals[ticket] ?? {}), ...patch };
+}
+
+export function bumpCounter(state, name, bucket) {
+  state.counters ??= {};
+  const map = (state.counters[name] ??= {});
+  map[bucket] = (map[bucket] ?? 0) + 1;
+  return map[bucket];
+}
+
+/** §15.4 动作台账:每动作一行 JSONL。 */
+export function appendLedger(file, entry) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify(entry) + "\n");
+}
