@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseYamlSubset } from "./supervise.mjs";
+import { parseYamlSubset, readLockInfo, checkLockOwner } from "./supervise.mjs";
 import { judge } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
 import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog } from "./state.mjs";
@@ -371,35 +371,35 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** MIANYANG-37:常驻进程写 lock(pid),supervise --name boss 靠它/pid 判活;--once 不写。 */
+/** MIANYANG-37:常驻进程写 lock(pid+身份),supervise --name boss 靠它判活;--once 不写。 */
 function writeBossLock(cfg) {
   const file = cfg.automation?.boss?.lockFile;
   if (!file) return;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+    const script = path.resolve(cfg.automation?.boss?.script || process.argv[1] || "main.mjs");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        pid: process.pid,
+        at: new Date().toISOString(),
+        startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+        script,
+      }),
+    );
   } catch (e) {
     console.error(`[flow] 写 boss.lock 失败:${e.message ?? e}`);
   }
 }
 
-/** MIANYANG-49(G4):单实例 —— boss.lock 里的 pid 还活着且不是自己 → 拒启(两个常驻会双倍 spawn)。 */
+/** MIANYANG-49(G4):单实例 —— boss.lock 身份判活(pid 复用不误判),活着的不是自己 → 拒启。 */
 export function anotherBossAlive(cfg, selfPid = process.pid) {
   const file = cfg.automation?.boss?.lockFile;
   if (!file) return 0;
-  let pid = 0;
-  try {
-    pid = Number(JSON.parse(readFileSync(file, "utf8")).pid) || 0;
-  } catch {
-    return 0;
-  }
-  if (!Number.isInteger(pid) || pid <= 0 || pid === selfPid) return 0;
-  try {
-    process.kill(pid, 0);
-    return pid;
-  } catch (e) {
-    return e.code === "EPERM" ? pid : 0;
-  }
+  const lock = readLockInfo(file);
+  if (!Number.isInteger(lock.pid) || lock.pid <= 0 || lock.pid === selfPid) return 0;
+  const r = checkLockOwner(lock, { expectedScript: cfg.automation?.boss?.script || "" });
+  return r.alive ? lock.pid : 0;
 }
 
 async function main() {

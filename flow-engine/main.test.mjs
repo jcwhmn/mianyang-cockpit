@@ -211,5 +211,11 @@ test("A6 MIANYANG-49:一轮 wake-dev 截断到 agent.maxSessions(其余暂缓,�
   assert.equal(anotherBossAlive(cfg), process.ppid);
   writeFileSync(lock, "not json");
   assert.equal(anotherBossAlive(cfg), 0);
+  // MIANYANG-50:pid 复用(启动时间/脚本对不上)不算在跑
+  writeFileSync(
+    lock,
+    JSON.stringify({ pid: process.ppid, startedAt: new Date(Date.now() - 3_600_000).toISOString(), script: "D:/expected/main.mjs" }),
+  );
+  assert.equal(anotherBossAlive({ automation: { boss: { lockFile: lock, script: "D:/expected/main.mjs" } } }), 0, "pid 复用不算在跑");
   assert.equal(anotherBossAlive({ automation: {} }), 0);
 });

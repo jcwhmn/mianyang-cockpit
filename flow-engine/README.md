@@ -8,6 +8,9 @@
 行为：读 `qa-runner.lock` 判活 → 不活则重启（滚动 1 小时最多 3 次，超限发一次 Slack 告警）；
 心跳日志（子进程 stdout/stderr 追加到 `.qa-runs/qa-runner.log`）超过 30 分钟无新增，或队列非空且尾部连续 3 轮 `idle poll…` → Slack 告警（每次停滞只发一次）。
 自身事件日志：`D:/data/mianyang/flow/yangzhou/supervise-qa-runner.log`（含 `restart pid=<新> was=<旧>`）。
+判活（MIANYANG-50）：pid 存在 ∧ 启动时间(±5s) ∧ 命令行匹配；死 pid/复用 pid 的僵尸锁自动清。
+重启闸门/告警去重状态落 `supervise-<name>.state.json`（与 logFile 同目录），守护器重启不清零。
+单次 tick 抛错只记日志，连续 5 次失败 Slack 告警后退出码 1；正常重启发 `[supervise] <name> 重启`。
 
 ### 运行
 
@@ -20,7 +23,7 @@ node supervise.mjs --config project.yangzhou.yaml --interval-ms 2000 --stale-min
 
 常用覆盖参数：`--name` `--cmd` `--cwd` `--lock-file` `--heartbeat-file` `--log-file`
 `--webhook-file` `--queue-url` `--queue-token-file` `--queue-status` `--max-restarts`
-`--idle-rounds` `--once` `--dry-run`。退出码：0 正常 / 2 配置或用法错。
+`--state-file` `--max-failures` `--idle-rounds` `--once` `--dry-run`。退出码：0 正常 / 2 配置或用法错 / 1 连续失败退出。
 
 测试（纯函数 + 配置解析）：
 
@@ -177,7 +180,7 @@ node flow-engine/main.mjs --once --log-detail full    # cycle.jsonl 带 findings
 - **失败态**:动作抛错 → `runStep` 清 `airborne` 并写 `state.failed[key] = {at, error, attempts, ticket, action, intent}`;成功重试自动删除该条。`boss status` 末段列出所有失败键。
 - **重试**:`boss reset <key>` 清 `airborne`+`failed` 后**原命令重跑**即可 —— 分支已建(409)与 worktree 已存在都按幂等放行;`dispatch --only <票>` 显式指定时跳过「无分支/无 worktree」过滤,半成品票可重派(自动挑票口径不变)。
 - **会话起不来**:`agent-pi` 等 `spawn`/`error` 事件,pid 为空即抛错;`wake-dev` 发 Slack 告警并落 `failed`,**不再记 done**。
-- **boss 常驻自愈**:`main.mjs` 长循环写 `automation.boss.lockFile`(`{"pid":N}`,`--once` 不写);`node supervise.mjs --name boss` 读 `automation.boss`,`cycle.jsonl` mtime 当心跳,进程死则按上限重启。
+- **boss 常驻自愈**:`main.mjs` 长循环写 `automation.boss.lockFile`(`{"pid":N,"startedAt":...,"script":...}`,`--once` 不写);`node supervise.mjs --name boss` 读 `automation.boss`,`cycle.jsonl` mtime 当心跳,进程死则按上限重启;闸门状态落 `supervise-boss.state.json`。
 
 ```bash
 cd D:/code/mianyang/flow-engine
