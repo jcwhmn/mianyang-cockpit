@@ -164,7 +164,8 @@ node --test flow-engine/*.test.mjs
 
 - **看板过滤**:`buildSnapshot` 只剔 `To Do` 的 backlog 票;「在看板」= `onBoard === true || sprintId ∈ active level-1 组`(与前端 YPJ-285 同口径)。实测:32 张非 Done → 7 张(看板)/ 25 张(backlog 隐)。
 - **终端摘要**:缺省每轮只出 `[cycle] 票 N(看板 B / backlog X 已隐) findings M(auto/ask/never)` + 动作/卡片行 + 四行汇总;每票明细与「未声明动作」逐条要 `--verbose`。
-- **周期日志**:每轮追加一行 JSONL 到 `<stateFile 同目录>/cycle.jsonl`(`D:/data/mianyang/flow/yangzhou/cycle.jsonl`),字段 `ts/project/ms/tickets/board/backlog/findings{total,bySubstate}/executed/planned/cards/receipts/signals/woken/warnings`;`--log-detail full` 追加 `findingsDetail[]`。dry-run 不落盘。
+- **周期日志**:每轮追加一行 JSONL 到 `<stateFile 同目录>/cycle.jsonl`(`D:/data/mianyang/flow/yangzhou/cycle.jsonl`),字段 `ts/project/phase/ms/tickets/board/backlog/findings{total,bySubstate}/executed/planned/cards/receipts/signals/woken/warnings`;`--log-detail full` 追加 `findingsDetail[]`。dry-run 不落盘。
+- **失败轮次留痕(MIANYANG-51)**:本轮抛错时写 `{ts, project, phase:"error", ms, error}`(≤300 字摘要)后照旧上抛;`phase:"done"` 才代表轮次成功。不写 `begin` 行(会让卡死看起来新鲜)。
 
 ```bash
 cd D:/code/mianyang
@@ -180,7 +181,7 @@ node flow-engine/main.mjs --once --log-detail full    # cycle.jsonl 带 findings
 - **失败态**:动作抛错 → `runStep` 清 `airborne` 并写 `state.failed[key] = {at, error, attempts, ticket, action, intent}`;成功重试自动删除该条。`boss status` 末段列出所有失败键。
 - **重试**:`boss reset <key>` 清 `airborne`+`failed` 后**原命令重跑**即可 —— 分支已建(409)与 worktree 已存在都按幂等放行;`dispatch --only <票>` 显式指定时跳过「无分支/无 worktree」过滤,半成品票可重派(自动挑票口径不变)。
 - **会话起不来**:`agent-pi` 等 `spawn`/`error` 事件,pid 为空即抛错;`wake-dev` 发 Slack 告警并落 `failed`,**不再记 done**。
-- **boss 常驻自愈**:`main.mjs` 长循环写 `automation.boss.lockFile`(`{"pid":N,"startedAt":...,"script":...}`,`--once` 不写);`node supervise.mjs --name boss` 读 `automation.boss`,`cycle.jsonl` mtime 当心跳,进程死则按上限重启;闸门状态落 `supervise-boss.state.json`。
+- **boss 常驻自愈**:`main.mjs` 长循环写 `automation.boss.lockFile`(`{"pid":N,"startedAt":...,"script":...}`,`--once` 不写);`node supervise.mjs --name boss` 读 `automation.boss`,心跳 = `cycle.jsonl` **最近一条 `phase≠error` 行的 ts**(MIANYANG-51;纯文本心跳仍按 mtime),进程死则按上限重启,停滞告警附「尾部连续失败轮次 + 最近错误」;闸门状态落 `supervise-boss.state.json`。
 
 ```bash
 cd D:/code/mianyang/flow-engine

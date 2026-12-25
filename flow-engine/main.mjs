@@ -295,8 +295,35 @@ export function capWakeFindings(list, max = 2) {
   return { list: kept, dropped };
 }
 
-export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state } = {}) {
+export async function runOnce(args = {}) {
   const startedMs = Date.now();
+  const opts = args.opts ?? {};
+  try {
+    return await runRound({ ...args, startedMs });
+  } catch (e) {
+    // MIANYANG-51:失败轮次也必须落一行,否则「心跳断」表现得像进程死了,而进程还活着
+    if (!opts.dryRun && args.cfg) {
+      writeCycle(resolveCycleFile(args.cfg, resolveStateFile(args.cfg)), {
+        ts: new Date(args.now ?? startedMs).toISOString(),
+        project: args.cfg.project,
+        phase: "error",
+        ms: Date.now() - startedMs,
+        error: String(e?.message ?? e).slice(0, 300),
+      }, args.log ?? console.log);
+    }
+    throw e;
+  }
+}
+
+function writeCycle(cycleFile, record, log) {
+  try {
+    appendCycleLog(cycleFile, record);
+  } catch (e) {
+    log(`[warn] cycle.jsonl 写入失败:${e.message ?? e}`);
+  }
+}
+
+async function runRound({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state, startedMs = Date.now() }) {
   const stateFile = resolveStateFile(cfg);
   const ledgerFile = resolveLedgerFile(cfg, stateFile);
   const cycleFile = resolveCycleFile(cfg, stateFile);
@@ -343,6 +370,7 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
     const record = {
       ts: new Date(now).toISOString(),
       project: snapshot.project,
+      phase: "done",
       ms: Date.now() - startedMs,
       tickets: snapshot.tickets.length,
       board: snapshot.boardCount ?? snapshot.tickets.length,
@@ -360,11 +388,7 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
         ? { findingsDetail: findings.map((f) => ({ ticket: f.ticket ?? null, substate: f.substate, tier: f.tier, action: f.action ?? null, key: f.key ?? null })) }
         : {}),
     };
-    try {
-      appendCycleLog(cycleFile, record);
-    } catch (e) {
-      log(`[warn] cycle.jsonl 写入失败:${e.message ?? e}`);
-    }
+    writeCycle(cycleFile, record, log);
   }
   return { snapshot, findings, wakeFindings, execution, receipts, approved, signals };
 }

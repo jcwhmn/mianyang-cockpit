@@ -147,6 +147,26 @@ class EngineCycleIntegrationTest {
         val findings = api[0]["findings"] as Map<String, Any?>
         assertEquals(11, (findings["total"] as Number).toInt())
     }
+    @Test
+    fun `MIANYANG-51 error cycle line ingests with null summary columns`() {
+        val line = """{"ts":"2026-12-25T22:20:00.000Z","project":"yangzhou","phase":"error","ms":55,"error":"tracker.listTickets: HTTP 401"}"""
+        writeCycle("yangzhou", line)
+        val report = ingest.run()
+        assertEquals(1, report.engineCycles)
+        assertEquals(0, report.rejected.size)
+        val row = jdbc.queryForMap("SELECT * FROM engine_cycles")
+        assertNull(row["findings_total"])
+        assertNull(row["tickets"])
+        assertEquals(55L, (row["ms"] as Number).toLong())
+        assertEquals(line, row["raw_json"])
+        @Suppress("UNCHECKED_CAST")
+        val api = rest.getForObject("http://localhost:$port/api/engine/cycles", List::class.java) as List<Map<String, Any?>>
+        assertEquals(1, api.size)
+        assertNull(api[0]["findings"], "error 行无派生摘要 → findings 为 null")
+        assertNull(api[0]["executed"])
+        assertTrue((api[0]["rawJson"] as String).contains("HTTP 401"))
+    }
+
     private fun count(table: String): Long =
         jdbc.queryForObject("SELECT count(*) FROM $table", Long::class.java)!!
 }

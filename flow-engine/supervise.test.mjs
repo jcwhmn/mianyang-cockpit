@@ -8,8 +8,10 @@ import {
   formatAlert,
   isStale,
   isStalled,
+  lastSuccessRound,
   loadConfig,
   loadSuperviseState,
+  parseCycleLines,
   parseYamlSubset,
   pidAlive,
   pruneRestarts,
@@ -21,6 +23,7 @@ import {
   saveSuperviseState,
   stateFileFor,
   tick,
+  trailingErrors,
   trailingIdleCount,
 } from "./supervise.mjs";
 
@@ -363,6 +366,57 @@ test("tick:死 pid 的僵尸锁也清", async () => {
     await tick(cfg, state, (m) => logs.push(m), { alive: () => false, query: () => null });
     assert.equal(existsSync(lockFile), false, "死 pid 僵尸锁自动清");
     assert.ok(logs.some((l) => l.includes("stale lock: pid=4321 reason=dead")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MIANYANG-51:JSONL 心跳 —— 最近成功轮次 + 尾部连续失败", () => {
+  const done = (ts) => JSON.stringify({ ts, phase: "done" });
+  const err = (ts, e) => JSON.stringify({ ts, phase: "error", error: e });
+  const t1 = "2026-12-26T00:00:00Z";
+  const t2 = "2026-12-26T00:01:00Z";
+  const t3 = "2026-12-26T00:02:00Z";
+  assert.equal(lastSuccessRound(`${done(t1)}\n`), Date.parse(t1));
+  assert.equal(lastSuccessRound(`${done(t1)}\n${err(t2, "E1")}\n${err(t3, "E2")}\n`), Date.parse(t1), "error 行不算成功轮次");
+  assert.deepEqual(trailingErrors(`${done(t1)}\n${err(t2, "E1")}\n${err(t3, "E2")}\n`), { count: 2, lastError: "E2" });
+  assert.deepEqual(trailingErrors(`${done(t1)}\n`), { count: 0, lastError: "" });
+  // 纯文本心跳(qa-runner)/半行截断:返回 0,不误判
+  assert.equal(lastSuccessRound("[qa] idle poll…\n"), 0);
+  assert.equal(lastSuccessRound('{"ts":"trunc'), 0);
+  assert.deepEqual(parseCycleLines(`${done(t1)}\n{"half\n`), [{ ts: t1, phase: "done" }]);
+});
+
+test("MIANYANG-51:tick 用最近成功轮次判停滞,告警带连续失败与错误摘要", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "supervise-hb-"));
+  try {
+    const hb = path.join(dir, "cycle.jsonl");
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    const fresh = new Date().toISOString();
+    writeFileSync(hb, [
+      JSON.stringify({ ts: old, phase: "done" }),
+      JSON.stringify({ ts: fresh, phase: "error", error: "tracker.listTickets: HTTP 401" }),
+      JSON.stringify({ ts: fresh, phase: "error", error: "tracker.listTickets: HTTP 401" }),
+    ].join("\n") + "\n");
+    const lockFile = path.join(dir, "obj.lock");
+    writeFileSync(lockFile, JSON.stringify({ pid: 4321, startedAt: fresh, script: "/x/obj.mjs" }));
+    const cfg = {
+      name: "obj", script: "/x/obj.mjs", cwd: dir, lockFile, heartbeatFile: hb,
+      logFile: path.join(dir, "sup.log"), stateFile: path.join(dir, "sup.state.json"),
+      childLogFile: hb, webhookFile: path.join(dir, "missing-webhook.txt"),
+      dryRun: false, once: false, intervalMs: 1, staleMinutes: 15, maxRestartsPerHour: 1,
+      idleRounds: 3, idleMarker: "idle poll", queueProbe: null,
+    };
+    const state = { restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: false, limitAlerted: false, adoptLogged: false, startedAt: Date.now(), adoptedAt: 0 };
+    const logs = [];
+    await tick(cfg, state, (m) => logs.push(m), {
+      alive: () => true,
+      query: () => ({ pid: 4321, createdAtMs: Date.parse(fresh), commandLine: "node.exe /x/obj.mjs" }),
+    });
+    const stalled = logs.find((l) => l.includes("ALERT 停滞"));
+    assert.ok(stalled, "1 小时无成功轮次(只有 error 行)→ 停滞");
+    assert.match(stalled, /连续失败 2 轮/);
+    assert.match(stalled, /HTTP 401/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
