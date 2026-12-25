@@ -183,6 +183,45 @@ export function trailingIdleCount(text, marker = "idle poll") {
   return n;
 }
 
+/** MIANYANG-51:JSONL 心跳(boss 的 cycle.jsonl)—— 只认能解析的 JSON 行。 */
+export function parseCycleLines(text) {
+  const out = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t.startsWith("{")) continue;
+    try {
+      out.push(JSON.parse(t));
+    } catch {
+      /* 半行/污染行跳过 */
+    }
+  }
+  return out;
+}
+
+/** MIANYANG-51:心跳的「最近成功轮次」= 尾部最后一条 phase!=="error" 行的 ts;非 JSONL 心跳返回 0。 */
+export function lastSuccessRound(text) {
+  const recs = parseCycleLines(text);
+  for (let i = recs.length - 1; i >= 0; i--) {
+    if (recs[i]?.phase === "error") continue;
+    const ms = Date.parse(recs[i]?.ts);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return 0;
+}
+
+/** MIANYANG-51:尾部连续失败轮数与最近错误摘要(告警正文用)。 */
+export function trailingErrors(text) {
+  const recs = parseCycleLines(text);
+  let count = 0;
+  let lastError = "";
+  for (let i = recs.length - 1; i >= 0; i--) {
+    if (recs[i]?.phase !== "error") break;
+    count++;
+    if (!lastError) lastError = String(recs[i].error ?? "");
+  }
+  return { count, lastError };
+}
+
 export function isStalled({ lastActivityMs, now, staleMs, queueNonEmpty = false, idleCount = 0, idleRounds = 3 }) {
   if (isStale(lastActivityMs, now, staleMs)) return true;
   return Boolean(queueNonEmpty && idleRounds > 0 && idleCount >= idleRounds);
@@ -519,8 +558,16 @@ export async function tick(cfg, state, log, deps = {}) {
     state.adoptedAt = now;
     log(`${cfg.once ? "once: " : ""}alive pid=${livePid}`);
   }
+  const tail = readTail(cfg.heartbeatFile);
   const mtime = fileMtime(cfg.heartbeatFile);
-  const lastActivityMs = state.spawnedAt > 0 ? Math.max(mtime, state.spawnedAt) : mtime || state.adoptedAt || state.startedAt;
+  // MIANYANG-51:JSONL 心跳只把「成功轮次」当 progress —— 一直失败但一直在写也算停滞;纯文本心跳(successMs=0)口径不变
+  const successMs = lastSuccessRound(tail);
+  const errors = trailingErrors(tail);
+  const lastActivityMs = successMs
+    ? successMs
+    : state.spawnedAt > 0
+      ? Math.max(mtime, state.spawnedAt)
+      : mtime || state.adoptedAt || state.startedAt;
   let queueCount = 0;
   let queueNonEmpty = false;
   if (cfg.queueProbe?.url) {
@@ -531,7 +578,7 @@ export async function tick(cfg, state, log, deps = {}) {
       queueNonEmpty = q.count > 0;
     }
   }
-  const idleCount = trailingIdleCount(readTail(cfg.heartbeatFile), cfg.idleMarker);
+  const idleCount = trailingIdleCount(tail, cfg.idleMarker);
   const staleMs = cfg.staleMinutes * 60_000;
   const stalled = isStalled({ lastActivityMs, now, staleMs, queueNonEmpty, idleCount, idleRounds: cfg.idleRounds });
   if (stalled) {
@@ -539,7 +586,8 @@ export async function tick(cfg, state, log, deps = {}) {
       state.stallAlerted = true;
       const ageMin = lastActivityMs ? ((now - lastActivityMs) / 60_000).toFixed(1) : "?";
       await alert(cfg, log, "停滞", [
-        `心跳日志 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});队列非空=${queueCount},尾部 idle 轮数=${idleCount}`,
+        `心跳日志 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});队列非空=${queueCount},尾部 idle 轮数=${idleCount}` +
+          (errors.count > 0 ? `;尾部连续失败 ${errors.count} 轮,最近错误:${errors.lastError || "?"}` : ""),
       ]);
     }
   } else if (state.stallAlerted) {

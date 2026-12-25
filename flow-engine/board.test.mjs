@@ -116,3 +116,28 @@ test("B5 cycle.jsonl --log-detail full 附每票 finding 摘要", async () => {
     ["action", "key", "substate", "ticket", "tier"],
   );
 });
+test("B6 MIANYANG-51:失败轮次落 phase=error 行、成功轮 phase=done,全程合法 JSON", async () => {
+  const dir = dirOf();
+  const cfg = cfgOf(dir);
+  const cycleFile = path.join(dir, "cycle.jsonl");
+  const items = [ticket({ itemId: "i1", number: "YPJ-1", onBoard: true })];
+  const good = adaptersOf(items);
+  const broken = { ...good, tracker: { ...good.tracker, listTickets: async () => { throw new Error("tracker.listTickets: HTTP 401"); } } };
+
+  await assert.rejects(() => runOnce({ cfg, adapters: broken, opts: {}, now: NOW, log: () => {} }), /HTTP 401/);
+  const errRec = JSON.parse(readFileSync(cycleFile, "utf8").trim());
+  assert.equal(errRec.phase, "error");
+  assert.match(errRec.error, /HTTP 401/);
+  assert.equal(errRec.ts, new Date(NOW).toISOString());
+
+  await runOnce({ cfg, adapters: good, opts: {}, now: NOW, log: () => {} });
+  const lines = readFileSync(cycleFile, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2);
+  const done = JSON.parse(lines[1]);
+  assert.equal(done.phase, "done");
+  assert.equal(done.tickets, 1);
+
+  const dryDir = dirOf();
+  await assert.rejects(() => runOnce({ cfg: cfgOf(dryDir), adapters: broken, opts: { dryRun: true }, now: NOW, log: () => {} }), /HTTP 401/);
+  assert.equal(existsSync(path.join(dryDir, "cycle.jsonl")), false, "dry-run 失败轮次也不落盘");
+});

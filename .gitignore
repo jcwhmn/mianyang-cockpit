@@ -14,3 +14,6 @@ build/
 
 # Windows 测试残留:dispatch.test.mjs 用 "nul" 当 sink,Git Bash 下落成真文件
 flow-engine/nul
+
+# Windows 测试残留:cwd=仓根跑 flow-engine 测试时同款
+/nul
