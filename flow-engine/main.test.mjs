@@ -22,6 +22,7 @@ test("A1:tracker-yz 读/写接口走 REST+token;未实现写接口仍拒绝", as
       fetch: async (url, init) => {
         calls.push({ url, method: init.method, auth: init.headers.Authorization, body: init.body });
         if (url.endsWith("/api/projects/YPJ")) return { ok: true, status: 200, json: async () => ({ statuses: [{ name: "Done", statusId: "s-done" }] }) };
+        if (url.endsWith("/api/members")) return { ok: true, status: 200, json: async () => [{ memberId: "m1", displayName: "老二" }] };
         return { ok: true, status: 200, json: async () => [{ number: "YPJ-1" }] };
       },
     },
@@ -34,7 +35,12 @@ test("A1:tracker-yz 读/写接口走 REST+token;未实现写接口仍拒绝", as
   assert.equal(calls.at(-1).body, JSON.stringify({ statusItemId: "s-done" }));
   await tracker.comment("i1", "x");
   assert.equal(calls.at(-1).url, "http://x/api/items/i1/comments");
-  await assert.rejects(() => tracker.assign("i1", "m1"), /未实现/);
+  await tracker.assign("i1", "老二");
+  assert.equal(calls.at(-1).method, "PUT");
+  assert.equal(calls.at(-1).url, "http://x/api/items/i1/assignee");
+  assert.equal(calls.at(-1).body, JSON.stringify({ assigneeItemId: "m1" }));
+  await assert.rejects(() => tracker.assign("i1", "不存在"), /成员不存在/);
+  await assert.rejects(() => tracker.applyBoardOrder("YPJ-1"), /未实现/);
 });
 
 test("A2:vcs-github 解析 checks/PR/worktree 与 exec 注入", async () => {

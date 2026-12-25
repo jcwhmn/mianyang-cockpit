@@ -13,6 +13,7 @@ import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
 import { createAgent } from "./adapters/agent-pi.mjs";
 import { createNotifier } from "./adapters/notify-slack.mjs";
+import { consumeSignals } from "./signals.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CONFIG = path.join(HERE, "project.yangzhou.yaml");
@@ -240,21 +241,26 @@ export async function runOnce({ cfg, adapters, opts = {}, now = Date.now(), log 
   const text = formatFindings(snapshot, findings, opts);
   if (text) log(text);
   const ctx = {
-    ...adapters, cfg, opts, dryRun: Boolean(opts.dryRun), snapshot, state: st, ledgerFile, now, log,
+    ...adapters, adapters, cfg, opts, dryRun: Boolean(opts.dryRun), snapshot, state: st, ledgerFile, now, log,
     saveState: () => {
       if (!opts.dryRun) saveState(stateFile, st);
     },
   };
+  const signals = await consumeSignals(ctx);
   const receipts = await pollAskReceipts(ctx);
   const approved = await executeApprovedAsks(ctx);
   const execution = await executeActions(findings, ctx);
   if (!opts.dryRun) saveState(stateFile, st);
+  log(
+    `(MIANYANG-26 信号:consumed=${signals.consumed.length} planned=${signals.planned.length} ` +
+      `next=${signals.consumed.filter((x) => x.next).length})`,
+  );
   log(`(MIANYANG-24 执行:auto=${execution.executed.length} planned=${execution.planned.length})`);
   log(
     `(MIANYANG-25 卡片:cards=${execution.cards?.length ?? 0} receipts=${receipts.length} ` +
       `approved=${approved.length} reminders=${execution.reminders?.length ?? 0})`,
   );
-  return { snapshot, findings, execution, receipts, approved };
+  return { snapshot, findings, execution, receipts, approved, signals };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
