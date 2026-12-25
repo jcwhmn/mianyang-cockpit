@@ -45,14 +45,14 @@ agent:
 notify:
   kind: slack-bot
   tokenFile: D:/data/mianyang/slack-app-tokens.json
-  channelActions: C_ACT                # 需人动作(顶层 + thread)
-  channelOps: C_OPS                    # 异常告警
-  channelStats: C_STATS                # 日报
+  channelActions: C0CV5FYCL1M          # 需人动作(顶层 + thread) #yangzhou-flow
+  channelOps: C0CV5FYCL1M              # 异常告警
+  channelStats: C0CV5FYCL1M            # 日报
   webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
   auto: [close-chain, create-pr, qa-rework-notify, verify-ping, worktree-clean, wake-dev, mt-clean]
-  ask: [fallback-done, close-duplicate, rerun-ci, cross-line-status, mt-prep-request]
+  ask: [fallback-done, close-duplicate, rerun-ci, cross-line-status, mt-prep-request, spec-card]
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
   askTimeoutHours: 4                   # 卡片提醒一次,永不自动执行
