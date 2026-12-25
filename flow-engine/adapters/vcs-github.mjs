@@ -134,6 +134,17 @@ export function createVcs(cfg, deps = {}) {
       if (pr.headRefName !== head) throw new Error(`createPr: headRefName 回读不一致 ${pr.headRefName} != ${head}`);
       return { number: pr.number ?? number, url: pr.url ?? m[0], headRefName: pr.headRefName, headSha: pr.headRefOid ?? "" };
     },
+    /** MIANYANG-33:按分支路径取出取到本地分支(refs/heads),供 worktree add 使用。 */
+    async fetchBranch(branch) {
+      if (!repoRoot || !branch) throw new Error("fetchBranch: 缺 repoRoot/branch");
+      return exec("git", ["-C", repoRoot, "fetch", "origin", `${branch}:refs/heads/${branch}`]);
+    },
+    /** MIANYANG-33:建 worktree(不猜路径,path 由调用方给定)。 */
+    async worktreeAdd({ path: wtPath, branch } = {}) {
+      if (!repoRoot) throw new Error("worktreeAdd: 缺 vcs.repoRoot");
+      if (!wtPath || !branch) throw new Error("worktreeAdd: 缺 path/branch");
+      return exec("git", ["-C", repoRoot, "worktree", "add", wtPath, branch]);
+    },
     async worktreeRemove(path) {
       if (!repoRoot) throw new Error("worktreeRemove: 缺 vcs.repoRoot");
       return exec("git", ["-C", repoRoot, "worktree", "remove", path]);

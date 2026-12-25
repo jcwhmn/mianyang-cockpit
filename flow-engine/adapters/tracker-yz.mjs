@@ -1,8 +1,18 @@
 // MIANYANG-23/24(spec flow-engine-S3/S4):tracker-yz 适配器 —— 读接口 + 24 所需写接口。
 import { readFileSync } from "node:fs";
 import os from "node:os";
+import { execFile } from "node:child_process";
 
 export const expandHome = (p) => (p ? String(p).replace(/^~(?=$|[\\/])/, os.homedir()) : p);
+
+function defaultExec(cmd, args) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`${cmd} ${args.join(" ")} 失败: ${String(stderr || err.message).trim()}`));
+      else resolve({ stdout: String(stdout), stderr: String(stderr) });
+    });
+  });
+}
 
 export function createTracker(cfg, deps = {}) {
   const fetchImpl = deps.fetch ?? fetch;
@@ -57,5 +67,12 @@ export function createTracker(cfg, deps = {}) {
       return request("PUT", `/api/items/${itemId}/assignee`, { assigneeItemId: hit.memberId });
     },
     applyBoardOrder: notImplemented("applyBoardOrder"),
+    /** MIANYANG-33:建分支必须经 yz(票面 gitRefs 才不断链;全局硬门禁 `git checkout -b`)。 */
+    async createBranch(itemIdOrNumber, branch, base = "main") {
+      const bin = cfg.tracker?.bin ?? "yz";
+      const exec = deps.exec ?? defaultExec;
+      const r = await exec(bin, ["items", "branch", String(itemIdOrNumber), branch, "--base", base]);
+      return { branch, base, stdout: String(r.stdout ?? "").trim() };
+    },
   };
 }
