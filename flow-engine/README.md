@@ -54,3 +54,17 @@ Unregister-ScheduledTask -TaskName "mianyang-supervise-yangzhou" -Confirm:$false
 
 读 `D:/data/mianyang/slack-webhook.txt` 的 webhook，POST `{"text": ...}`；第一行固定
 `[supervise] <对象名> <结论>`（Slack 手机推送只露第一行）。webhook 文件缺失/发送失败只记自身日志，不阻断守护。
+
+## S2 QA 留痕统计 `stats.mjs`
+
+QA Runner 每轮结束向 `D:/code/yangzhou-qa/.qa-runs/index.jsonl` 追加一行（字段契约见
+`D:/obsidian/projects/mianyang/flow-engine-S2-record.md`）。汇总：
+
+```bash
+cd D:/code/mianyang
+node flow-engine/stats.mjs                                  # 默认读 D:/code/yangzhou-qa/.qa-runs/index.jsonl
+node flow-engine/stats.mjs <path/to/index.jsonl>
+node --test flow-engine/stats.test.mjs
+```
+
+输出通过率/平均耗时/返工率/失败原因分布/单票历史/同 headSha flake 榜（均带样本数）。
