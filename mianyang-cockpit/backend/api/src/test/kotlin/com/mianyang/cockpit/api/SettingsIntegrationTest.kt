@@ -120,6 +120,21 @@ class SettingsIntegrationTest {
     }
 
     @Test
+    fun putBacksUpPreviousFile() {
+        put("""{"chain":["zai"]}""")
+        val first = Files.readString(configFile)
+        put("""{"chain":["qianfan","zai"]}""")
+        val bak = Path.of("$configFile.bak")
+        assertTrue(Files.exists(bak), "写前必须留 .bak")
+        assertEquals(first, Files.readString(bak))
+        assertTrue(Files.readString(configFile).contains("qianfan"))
+        // 再写一次:.bak 跟到上一版
+        put("""{"chain":["zai","qianfan"]}""")
+        assertTrue(Files.readString(bak).contains("qianfan"))
+        assertTrue(!Files.readString(bak).contains("0-8"))
+    }
+
+    @Test
     fun deleteRestoresDefaults() {
         put("""{"chain":["agent-plan"],"timeWindows":[]}""")
         val body = rest.exchange(url("/api/settings/auto-model"), HttpMethod.DELETE, null, Map::class.java).body!! as Map<String, Any?>
