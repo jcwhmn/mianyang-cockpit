@@ -1,6 +1,6 @@
 # mianyang-cockpit
 
-pi 会话记录的 web 驾驶舱。读取 `D:/data/mianyang/<project>/` 下 recorder 产生的 md,摄取入 sqlite,提供时间线浏览/全文搜索/统计(开发中,见 `D:/obsidian/projects/mianyang/cockpit-设计文档.md`)。
+pi 会话记录的 web 驾驶舱。**MIANYANG-20 起数据源 = pi session JSONL(`~/.pi/agent/sessions/--<cwd 转义>--/*.jsonl`)**,按 `(path, byte offset)` 增量 tail 摄取入 sqlite;旧 `D:/data/mianyang/<project>/*.md`(recorder)不再消费、旧数据保留不删。分层表 `sessions/session_messages/session_blocks/tool_calls/session_usage` + 大块 `large_blobs`;时间线合并 session / flow actions / qa index 三路。设计见 `D:/obsidian/projects/mianyang/cockpit-设计文档.md` 与 `flow-engine-S2-cockpit-session.md`。
 
 - 后端:Spring Boot 4.2 + Kotlin 2.4(注意:Kotlin 2.5 在本机 KGP+Gradle 组合下有 KotlinToolchains 实例化 bug,勿升),gradle 多模块 `domain/persistence/api`,Gradle wrapper 9.9.3
 - 前端:Next.js 16 + React 19 + MUI 9 + TypeScript 7
@@ -27,9 +27,13 @@ cd mianyang-cockpit/backend
   - `GET /api/labels` · `POST /api/labels {name}` · `PUT /api/labels/{id} {name}` · `DELETE /api/labels/{id}`
   - `PUT /api/records/{rid}/labels/{lid}` · `DELETE /api/records/{rid}/labels/{lid}` · `POST /api/sessions/{hash}/turns/{turnKey}/labels/{lid}`(标整轮)
   - `GET /api/stats?from=&to=` —— 日×项目(cost/tokens/轮数/工具调用/失败率)+ 模型分布
+  - `GET /api/tickets/{ticket}` —— 按票聚合(MIANYANG-20):该票全部 session + session/flow/qa 三路合并时间线;前端 `/tickets?ticket=...`
+  - `GET /api/blobs/{id}` / `GET /api/records/{id}/raw` —— 大块工具输出的完整原文(懒加载;records.body 只存 ≤16KB 预览)
+  - `POST /api/ingest/run` —— 手动跑一轮增量摄取(session JSONL + flow actions + qa index)
 - 注意:JSON 里错误标志叫 **`error`**(Jackson 会把 Kotlin 的 `isError` 序列化成 `error`,DTO 直接按实际形状命名);查询参数仍叫 `isError`
 - 全文搜索:FTS5 `tokenize='trigram'`(中文无需分词);**两字词(<3 字符)自动退化 LIKE**;wire 不入索引(CHECK:V2 迁移用触发器同事务维护)
-- 测试:integration test 用临时 sqlite 库,不碰真实 DB;`gradle --stop` 可清理残留 daemon
+- 配置(`application.yml`):`mianyang.session-dir`(默认 `~/.pi/agent/sessions`)、`mianyang.flow-dir`(默认 `D:/data/mianyang/flow`)、`mianyang.qa-index-file`(默认 `D:/code/yangzhou-qa/.qa-runs/index.jsonl`)、`mianyang.ingest.blob-threshold`(默认 16384)
+- 测试:integration test 用临时 sqlite 库 + 临时 session 目录(fixture `session-a6a1a0c3.jsonl`),不碰真实 DB;`gradle --stop` 可清理残留 daemon
 - 端口 8090 在 `api/src/main/resources/application.yml`
 
 ## 前端

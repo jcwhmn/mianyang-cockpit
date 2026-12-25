@@ -28,7 +28,7 @@ class QueryIntegrationTest {
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
-            registry.add("mianyang.record-dir") { root.toString() }
+            registry.add("mianyang.session-dir") { root.toString() }
             registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }
     }
@@ -46,17 +46,8 @@ class QueryIntegrationTest {
 
     @BeforeEach
     fun seed() {
-        jdbc.update("DELETE FROM records")
-        ingest.processedDir.toFile().deleteRecursively()
-        val dir = root.resolve("yangzhou").also { it.createDirectories() }
-        dir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        listOf(
-            "20261208043232-0016-a6a1a0c3-in.md",
-            "20261208043232-0018-a6a1a0c3-out.md",
-            "20261208043236-0019-a6a1a0c3-tool.md",
-            "20261208043236-0020-a6a1a0c3-wire.md",
-            "20261208050000-0007-a6a1a0c3-out.md", // tier=overview 的纯文本回复
-        ).forEach { Files.writeString(dir.resolve(it), javaClass.getResource("/fixtures/$it")!!.readText()) }
+        SessionFixture.reset(jdbc)
+        SessionFixture.seed(root)
     }
 
     @Test
@@ -67,7 +58,7 @@ class QueryIntegrationTest {
         val p = body.first() as Map<String, Any?>
         assertEquals("yangzhou", p["project"])
         assertEquals(1, (p["sessions"] as Number).toInt())
-        assertEquals(5, (p["records"] as Number).toInt())
+        assertEquals(4, (p["records"] as Number).toInt())
         assertNotNull(p["lastTs"])
         assertTrue((p["cost"] as Number).toDouble() > 0)
     }
@@ -146,7 +137,7 @@ class QueryIntegrationTest {
     }
 
     @Test
-    fun `third column views render increment by default, request shows the payload`() {
+    fun `third column views render increment by default, request has no provider payload for session data`() {
         ingest.run()
         val id = jdbc.queryForObject(
             "SELECT id FROM records WHERE role = 'out' AND tier = 'overview'",
@@ -154,15 +145,15 @@ class QueryIntegrationTest {
         )!!
         val inc = get("/api/records/$id/detail")
         assertEquals("increment", inc["view"])
-        assertTrue("Switched to branch" in (inc["viewBody"] as String)) // 这次调用新增的工具结果
-        assertTrue("messages" !in (inc["viewBody"] as String)) // 不是 wire 原文
+        assertTrue("Switched to branch" in (inc["viewBody"] as String)) // 无 wire 时看整轮 detail(工具结果)
+        assertTrue("messages" !in (inc["viewBody"] as String))
 
         val req = get("/api/records/$id/detail?view=request")
-        assertTrue("\"model\": \"glm-5.3-flash\"" in (req["viewBody"] as String))
-        assertNotNull(req["wireRecordId"])
+        assertTrue("provider 原始 payload" in (req["viewBody"] as String))
+        assertEquals(null, req["wireRecordId"])
 
-        val raw = rest.getForObject("http://localhost:$port/api/records/${req["wireRecordId"]}/raw", String::class.java)!!
-        assertTrue("messages" in raw)
+        val raw = rest.getForObject("http://localhost:$port/api/records/$id/raw", String::class.java)!!
+        assertTrue("fun main" in raw)
     }
 
     @Test
@@ -174,15 +165,15 @@ class QueryIntegrationTest {
         )!!
         val total = jdbc.queryForObject("SELECT count(*) FROM records WHERE tier = 'detail'", Int::class.java)!!
 
-        val page = get("/api/records/$id/details?limit=2")
+        val page = get("/api/records/$id/details?limit=1")
         assertEquals(0, (page["offset"] as Number).toInt())
         assertEquals(total, (page["total"] as Number).toInt())
         assertEquals(true, page["hasMore"])
         @Suppress("UNCHECKED_CAST")
         val rows = page["records"] as List<Map<String, Any?>>
-        assertEquals(2, rows.size)
-        // 轮内顺序 = (ts, seq) 升序,与 DetailView 一致
-        assertTrue((rows[0]["ts"] as String) <= (rows[1]["ts"] as String))
+        assertEquals(1, rows.size)
+        // 轮内顺序 = (ts, seq) 升序,与 DetailView 一致(逐页翻完在下面校验)
+        assertTrue((rows[0]["ts"] as String).isNotEmpty())
         // wire 只给头部,正文留给 /raw;其余记录内联正文
         rows.filter { it["role"] == "wire" }.forEach { assertEquals(null, it["body"]) }
         rows.filter { it["role"] != "wire" }.forEach { assertNotNull(it["body"]) }

@@ -29,7 +29,7 @@ class SearchIntegrationTest {
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
-            registry.add("mianyang.record-dir") { root.toString() }
+            registry.add("mianyang.session-dir") { root.toString() }
             registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }
     }
@@ -48,27 +48,12 @@ class SearchIntegrationTest {
 
     private val rest get() = RestTemplate()
 
-    private val projectDir: Path = root.resolve("yangzhou")
-
     @BeforeEach
     fun seed() {
-        jdbc.update("DELETE FROM record_labels")
-        jdbc.update("DELETE FROM labels")
-        jdbc.update("DELETE FROM records")
-        projectDir.createDirectories()
-        projectDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        ingest.processedDir.createDirectoriesIfMissing()
-        ingest.processedDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        listOf(
-            "20261208043232-0016-a6a1a0c3-in.md",
-            "20261208043232-0018-a6a1a0c3-out.md",
-            "20261208043236-0019-a6a1a0c3-tool.md",
-            "20261208043236-0020-a6a1a0c3-wire.md",
-        ).forEach { Files.writeString(projectDir.resolve(it), javaClass.getResource("/fixtures/$it")!!.readText()) }
+        SessionFixture.reset(jdbc)
+        SessionFixture.seed(root)
         ingest.run()
     }
-
-    private fun Path.createDirectoriesIfMissing() = toFile().mkdirs()
 
     private fun search(query: String): Map<String, Any?> =
         rest.getForObject("http://localhost:$port/api/search?$query", Map::class.java) as Map<String, Any?>
@@ -93,7 +78,7 @@ class SearchIntegrationTest {
         assertEquals("a6a1a0c3", session["sessionHash"])
         @Suppress("UNCHECKED_CAST")
         val turn = (session["turns"] as List<Map<String, Any?>>).first()
-        assertEquals("20261208043232-0016-a6a1a0c3-in", turn["turnKey"])
+        assertEquals(SessionFixture.TURN_KEY, turn["turnKey"])
     }
 
     @Test

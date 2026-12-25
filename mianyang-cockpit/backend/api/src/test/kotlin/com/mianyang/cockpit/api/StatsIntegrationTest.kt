@@ -28,7 +28,7 @@ class StatsIntegrationTest {
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
-            registry.add("mianyang.record-dir") { root.toString() }
+            registry.add("mianyang.session-dir") { root.toString() }
             registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }
     }
@@ -43,23 +43,11 @@ class StatsIntegrationTest {
     lateinit var jdbc: JdbcTemplate
 
     private val rest get() = RestTemplate()
-    private val projectDir: Path = root.resolve("yangzhou")
 
     @BeforeEach
     fun seed() {
-        jdbc.update("DELETE FROM record_labels")
-        jdbc.update("DELETE FROM labels")
-        jdbc.update("DELETE FROM records")
-        projectDir.createDirectories()
-        projectDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        ingest.processedDir.toFile().mkdirs()
-        ingest.processedDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        listOf(
-            "20261208043232-0016-a6a1a0c3-in.md",
-            "20261208043232-0018-a6a1a0c3-out.md",
-            "20261208043236-0019-a6a1a0c3-tool.md",
-            "20261208043236-0020-a6a1a0c3-wire.md",
-        ).forEach { Files.writeString(projectDir.resolve(it), javaClass.getResource("/fixtures/$it")!!.readText()) }
+        SessionFixture.reset(jdbc)
+        SessionFixture.seed(root)
         ingest.run()
     }
 
@@ -73,9 +61,9 @@ class StatsIntegrationTest {
         val day = (body["days"] as List<Map<String, Any?>>).single()
         assertEquals("2026-12-08", day["day"])
         assertEquals("yangzhou", day["project"])
-        assertTrue(abs((day["cost"] as Number).toDouble() - 0.00049718) < 1e-9)
-        assertEquals(241, (day["tokens"] as Number).toInt()) // 180 in + 61 out
-        assertEquals(1, (day["turns"] as Number).toInt()) // 仅 1 条 out
+        assertTrue(abs((day["cost"] as Number).toDouble() - 0.00099436) < 1e-9)
+        assertEquals(482, (day["tokens"] as Number).toInt()) // 2 条 out × (180 in + 61 out)
+        assertEquals(2, (day["turns"] as Number).toInt()) // 2 条 out:toolUse + 最终回复
         assertEquals(1, (day["toolCalls"] as Number).toInt())
         assertEquals(0.0, (day["errRate"] as Number).toDouble())
     }
@@ -85,8 +73,8 @@ class StatsIntegrationTest {
         val body = stats()
         val model = (body["models"] as List<Map<String, Any?>>).single()
         assertEquals("glm-5.3-flash", model["model"])
-        assertEquals(1, (model["turns"] as Number).toInt())
-        assertEquals(241, (model["tokens"] as Number).toInt())
+        assertEquals(2, (model["turns"] as Number).toInt())
+        assertEquals(482, (model["tokens"] as Number).toInt())
     }
 
     @Test

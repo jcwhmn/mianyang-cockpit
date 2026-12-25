@@ -32,7 +32,7 @@ class LabelIntegrationTest {
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
-            registry.add("mianyang.record-dir") { root.toString() }
+            registry.add("mianyang.session-dir") { root.toString() }
             registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }
     }
@@ -50,23 +50,11 @@ class LabelIntegrationTest {
     lateinit var labels: LabelRepository
 
     private val rest get() = RestTemplate()
-    private val projectDir: Path = root.resolve("yangzhou")
 
     @BeforeEach
     fun seed() {
-        jdbc.update("DELETE FROM record_labels")
-        jdbc.update("DELETE FROM labels")
-        jdbc.update("DELETE FROM records")
-        projectDir.createDirectories()
-        projectDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        ingest.processedDir.toFile().mkdirs()
-        ingest.processedDir.listDirectoryEntries("*.md").forEach { it.toFile().delete() }
-        listOf(
-            "20261208043232-0016-a6a1a0c3-in.md",
-            "20261208043232-0018-a6a1a0c3-out.md",
-            "20261208043236-0019-a6a1a0c3-tool.md",
-            "20261208043236-0020-a6a1a0c3-wire.md",
-        ).forEach { Files.writeString(projectDir.resolve(it), javaClass.getResource("/fixtures/$it")!!.readText()) }
+        SessionFixture.reset(jdbc)
+        SessionFixture.seed(root)
         ingest.run()
     }
 
@@ -117,7 +105,7 @@ class LabelIntegrationTest {
     @Test
     fun `attach turn expands to every record of the turn`() {
         val id = (post("/api/labels", mapOf("name" to "整轮"))["id"] as Number).toLong()
-        val turn = "20261208043232-0016-a6a1a0c3-in"
+        val turn = SessionFixture.TURN_KEY
         val res = post("/api/sessions/a6a1a0c3/turns/$turn/labels/$id", mapOf<String, Any>())
         assertEquals(4, (res["affected"] as Number).toInt()) // in + out + tool + wire
         assertEquals(4, (list().first()["records"] as Number).toInt())
@@ -140,7 +128,7 @@ class LabelIntegrationTest {
     @Test
     fun `timeline and search carry labels`() {
         val id = (post("/api/labels", mapOf("name" to "记账"))["id"] as Number).toLong()
-        val turn = "20261208043232-0016-a6a1a0c3-in"
+        val turn = SessionFixture.TURN_KEY
         post("/api/sessions/a6a1a0c3/turns/$turn/labels/$id", mapOf<String, Any>())
         val tl = rest.getForObject(
             "http://localhost:$port/api/sessions/a6a1a0c3/timeline", Map::class.java,

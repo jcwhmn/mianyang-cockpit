@@ -1,6 +1,5 @@
 server:
   port: 8090
-
 spring:
   datasource:
     url: jdbc:sqlite:D:/data/mianyang/mianyang.db
@@ -9,7 +8,15 @@ spring:
     enabled: true
   jackson:
     time-zone: UTC
-
+mianyang:
+  # MIANYANG-20:数据源 = pi session JSONL(~/.pi/agent/sessions);旧的 D:/data/mianyang md 不再消费
+  session-dir: ${user.home}/.pi/agent/sessions
+  qa-index-file: D:/code/yangzhou-qa/.qa-runs/index.jsonl
+  flow-dir: D:/data/mianyang/flow
+  ingest:
+    scheduled: true
+    interval-ms: 5000
+    blob-threshold: 4096
 logging:
   level:
     com.mianyang: INFO

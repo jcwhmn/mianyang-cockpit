@@ -6,6 +6,7 @@ import com.mianyang.cockpit.domain.SessionTimeline
 import com.mianyang.cockpit.domain.TimelineAssembler
 import com.mianyang.cockpit.persistence.ProjectSummary
 import com.mianyang.cockpit.persistence.RecordRepository
+import com.mianyang.cockpit.persistence.SessionRepository
 import com.mianyang.cockpit.persistence.SessionSummary
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -17,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException
 
 /** W2:只读查询(设计文档 §3 响应形状)。 */
 @RestController
-class QueryController(private val repo: RecordRepository) {
+class QueryController(private val repo: RecordRepository, private val sessions: SessionRepository) {
     @GetMapping("/api/projects")
     fun projects(): List<ProjectSummary> = repo.projects()
 
@@ -103,11 +104,15 @@ class QueryController(private val repo: RecordRepository) {
         )
     }
 
-    /** 请求原文(text/plain;recorder 超过 512KB 会截断,截断处有标注)。 */
+    /** 请求正文原文(text/plain);大块工具输出在 large_blobs 时返回完整原文。 */
     @GetMapping("/api/records/{id}/raw", produces = [MediaType.TEXT_PLAIN_VALUE])
     fun raw(@PathVariable id: Long): String =
-        repo.findById(id)?.record?.body
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
+        repo.rawTextOf(id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such record")
+
+    /** 大块分表按需取(MIANYANG-20):tool 输出/图片在 large_blobs,不进 records.body 大字段。 */
+    @GetMapping("/api/blobs/{id}", produces = [MediaType.TEXT_PLAIN_VALUE])
+    fun blob(@PathVariable id: Long): String =
+        sessions.blobBody(id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no such blob")
 
     /**
      * 第三列「工具链」分页(MIANYANG-12):一轮 detail 记录按 (ts, seq) 每页 limit 条。
