@@ -5,9 +5,14 @@ import { execFile } from "node:child_process";
 
 export const expandHome = (p) => (p ? String(p).replace(/^~(?=$|[\\/])/, os.homedir()) : p);
 
+// Windows:`yz` 是 .cmd shim,execFile 直调 → ENOENT/EINVAL(Node 20+ 禁直调 .cmd),统一交给 cmd.exe。
+const viaCmd = (cmd) => process.platform === "win32" && !/\.(exe|com)$/i.test(cmd);
+
 function defaultExec(cmd, args) {
+  const file = viaCmd(cmd) ? process.env.ComSpec || "cmd.exe" : cmd;
+  const argv = viaCmd(cmd) ? ["/d", "/s", "/c", cmd, ...args] : args;
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(file, argv, { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`${cmd} ${args.join(" ")} 失败: ${String(stderr || err.message).trim()}`));
       else resolve({ stdout: String(stdout), stderr: String(stderr) });
     });

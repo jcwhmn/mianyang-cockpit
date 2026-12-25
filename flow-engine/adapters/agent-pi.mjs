@@ -2,8 +2,11 @@
 import { spawn } from "node:child_process";
 
 export function buildAgentCommand(cfg, { sessionId, prompt, cwd } = {}) {
-  const bin = cfg.agent?.bin ?? "pi";
-  return { bin, args: ["--print", "--session-id", sessionId, prompt ?? ""], cwd: cwd ?? null };
+  const args = ["--print", "--session-id", sessionId, prompt ?? ""];
+  // Windows:`pi` 是 .cmd shim,spawn 直调 EINVAL(Node 20+ 禁直调 .cmd);走 launcher 的 js 入口,
+  // 参数不经 cmd.exe 解析(prompt 含空格/引号也安全)。
+  if (cfg.agent?.launcher) return { bin: process.execPath, args: [cfg.agent.launcher, ...args], cwd: cwd ?? null };
+  return { bin: cfg.agent?.bin ?? "pi", args, cwd: cwd ?? null };
 }
 
 export function createAgent(cfg, deps = {}) {
