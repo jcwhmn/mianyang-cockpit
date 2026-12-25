@@ -5,7 +5,7 @@ import path from "node:path";
 export const AIRBORNE_TIMEOUT_MS = 10 * 60_000;
 
 export function emptyState() {
-  return { version: 1, actions: {}, airborne: {}, threads: {}, signals: {}, counters: {}, asks: {} };
+  return { version: 1, actions: {}, airborne: {}, failed: {}, threads: {}, signals: {}, counters: {}, asks: {} };
 }
 
 function normalizeState(raw) {
@@ -16,6 +16,7 @@ function normalizeState(raw) {
     ...raw,
     actions: raw.actions ?? {},
     airborne: raw.airborne ?? {},
+    failed: raw.failed ?? {},
     threads: raw.threads ?? {},
     signals: raw.signals ?? {},
     counters: raw.counters ?? {},
@@ -82,6 +83,7 @@ export function finishAction(state, key, { result = "ok", revert = "", ticket = 
   const air = state.airborne?.[key];
   if (!air) return { ok: false, reason: "no-airborne", key };
   delete state.airborne[key];
+  if (state.failed?.[key]) delete state.failed[key]; // 重试成功 → 失败态收敛
   state.actions ??= {};
   state.actions[key] = {
     at: new Date(now).toISOString(),
@@ -95,6 +97,32 @@ export function finishAction(state, key, { result = "ok", revert = "", ticket = 
     ms,
   };
   return { ok: true, action: state.actions[key] };
+}
+
+/** MIANYANG-37:步骤抛错 → 清 airborne 并落 failed(可看见、可 reset 重试);不再把 airborne 留在原地卡死。 */
+export function recordFailure(state, key, { error, ticket = null, action = null, intent = "" } = {}, now = Date.now()) {
+  const air = state.airborne?.[key];
+  delete state.airborne?.[key];
+  state.failed ??= {};
+  const attempts = (state.failed[key]?.attempts ?? 0) + 1;
+  state.failed[key] = {
+    at: new Date(now).toISOString(),
+    error: String(error ?? "").slice(0, 300),
+    attempts,
+    ticket,
+    action,
+    intent: intent || air?.intent || "",
+  };
+  return state.failed[key];
+}
+
+/** MIANYANG-37:boss reset —— 清该键的 airborne/failed,允许原命令重跑。 */
+export function clearFailure(state, key) {
+  const hadAirborne = Boolean(state.airborne?.[key]);
+  const hadFailed = Boolean(state.failed?.[key]);
+  delete state.airborne?.[key];
+  delete state.failed?.[key];
+  return { ok: hadAirborne || hadFailed, hadAirborne, hadFailed };
 }
 
 /** 步骤被条件跳过(非失败):移除 airborne,允许下轮重试或由调用方决定;不写 actions。 */

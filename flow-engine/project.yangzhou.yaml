@@ -30,6 +30,14 @@ automation:
       url: http://localhost:8080/api/projects/YPJ/items
       tokenFile: ~/.yangzhou/sessions/localhost-8080.json
       status: QA
+  # MIANYANG-37:boss 常驻(main.mjs 长循环)自愈;心跳 = cycle.jsonl mtime,lock 由 main.mjs 写
+  boss:
+    script: D:/code/mianyang/flow-engine/main.mjs
+    cwd: D:/code/mianyang/flow-engine
+    lockFile: D:/data/mianyang/flow/yangzhou/boss.lock
+    heartbeatFile: D:/data/mianyang/flow/yangzhou/cycle.jsonl
+    logFile: D:/data/mianyang/flow/yangzhou/supervise-boss.log
+    staleMinutes: 15
 test:
   devWeb: http://localhost:3001
   devApi: http://localhost:8081

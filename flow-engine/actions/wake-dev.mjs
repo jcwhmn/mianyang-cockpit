@@ -91,20 +91,40 @@ export async function wakeDev(ctx) {
   const key = finding.fromNext || specStage
     ? wakeDevKey(ticket.number, stage, round)
     : (finding.key ?? wakeDevKey(ticket.number, stage, round));
-  const res = await runStep(ctx, {
-    key,
-    intent: `${sessionId} ${stage}`,
-    ticket: ticket.number,
-    action: "wake-dev",
-    run: async () => {
-      const r = await agent.spawnSession({ sessionId, prompt, cwd });
-      const pid = r?.pid ?? "-";
-      return {
-        result: `spawned ${sessionId} ${stage} pid=${pid}`,
-        revert: `结束 ${sessionId} 会话(pid=${pid})`,
-      };
-    },
-  });
+  let res;
+  try {
+    res = await runStep(ctx, {
+      key,
+      intent: `${sessionId} ${stage}`,
+      ticket: ticket.number,
+      action: "wake-dev",
+      run: async () => {
+        const r = await agent.spawnSession({ sessionId, prompt, cwd });
+        const pid = r?.pid;
+        if (!pid) throw new Error(`${sessionId} spawn 未返回 pid`); // MIANYANG-37:「没起来」不许记 done
+        return {
+          result: `spawned ${sessionId} ${stage} pid=${pid}`,
+          revert: `结束 ${sessionId} 会话(pid=${pid})`,
+        };
+      },
+    });
+  } catch (e) {
+    // MIANYANG-37:起不来要让人看见 —— 失败态已由 runStep 落盘,这里补一条卡片告警
+    const notifier = ctx.adapters?.notifier;
+    if (notifier?.send) {
+      try {
+        await notifier.send({
+          ticket: ticket.number,
+          category: "flow",
+          text: `[${ticket.number}] ${sessionId} ${stage} 起会话失败:${e.message ?? e}\nboss reset ${key} 可重试(失败已落 state.failed)`,
+          state: ctx.state,
+        });
+      } catch (err) {
+        ctx.log?.(`[warn] wake-dev 告警发送失败:${err.message ?? err}`);
+      }
+    }
+    throw e;
+  }
   if (res?.status === "done" && finding.fromNext) {
     const cur = ctx.state?.signals?.[ticket.number];
     if (cur?.next && (!finding.signalId || cur.next.signalId === finding.signalId)) {

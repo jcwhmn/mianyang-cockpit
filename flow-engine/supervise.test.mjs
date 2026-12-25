@@ -130,3 +130,19 @@ test("parseYamlSubset:读 project.yangzhou.yaml 的关键配置", () => {
   assert.equal(cfg.queueProbe.status, "QA");
   assert.equal(parseYamlSubset("policy:\n  auto: [a, b]\n").policy.auto.length, 2);
 });
+
+test("parseYamlSubset:MIANYANG-37 boss 监护读 automation.boss(心跳=cycle.jsonl,无队列探针)", () => {
+  const cfg = loadConfig({ name: "boss", config: path.join(import.meta.dirname, "project.yangzhou.yaml") });
+  assert.equal(cfg.name, "boss");
+  assert.match(cfg.script, /flow-engine[\\/]main\.mjs$/);
+  assert.match(cfg.cwd, /flow-engine$/);
+  assert.match(cfg.lockFile, /boss\.lock$/);
+  assert.match(cfg.heartbeatFile, /cycle\.jsonl$/);
+  assert.match(cfg.logFile, /supervise-boss\.log$/);
+  assert.equal(cfg.queueProbe, null);
+  assert.equal(cfg.staleMinutes, 15);
+  // qa-runner 口径不变
+  const qa = loadConfig({ config: path.join(import.meta.dirname, "project.yangzhou.yaml") });
+  assert.match(qa.heartbeatFile, /qa-runner\.log$/);
+  assert.equal(qa.queueProbe.status, "QA");
+});
