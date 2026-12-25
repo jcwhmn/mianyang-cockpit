@@ -64,6 +64,14 @@ export type TicketEvent = {
   verdict?: string | null; headSha?: string | null; buildMs?: number | null; e2eMs?: number | null;
 };
 export type TicketResponse = { ticket: string; sessions: TicketSession[]; events: TicketEvent[] };
+export type EngineCycle = {
+  id: number; project: string | null; ts: string | null; ms: number | null;
+  tickets: number | null; board: number | null; backlog: number | null; planned: number | null;
+  findings: { total: number | null; bySubstate: Record<string, number> | null } | null;
+  executed: unknown[] | null; cards: unknown[] | null; receipts: unknown[] | null;
+  signals: Record<string, unknown> | null; woken: Record<string, unknown> | null; warnings: unknown[] | null;
+  rawJson: string | null; blobId: number | null;
+};
 
 export type SearchParams = {
   q: string; project?: string; role?: string; isError?: string; label?: string;
@@ -145,5 +153,11 @@ export const api = {
     if (from) qs.set('from', from);
     if (to) qs.set('to', to);
     return get<StatsResponse>(`/api/stats${qs.size ? `?${qs}` : ''}`);
+  },
+  engineCycles: (project?: string, limit?: number) => {
+    const qs = new URLSearchParams();
+    if (project) qs.set('project', project);
+    if (limit) qs.set('limit', String(limit));
+    return get<EngineCycle[]>(`/api/engine/cycles${qs.size ? `?${qs}` : ''}`);
   },
 };
