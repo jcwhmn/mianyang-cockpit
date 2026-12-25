@@ -38,6 +38,7 @@ test:
   infraScript: D:/code/yangzhou/script/app-infra.ps1
 agent:
   bin: pi
+  launcher: C:/Users/Administrator/.pi/agent/bin/pi-launcher.js   # Windows pi 是 .cmd shim,走 js 入口免 cmd 解析
   devSessionPrefix: "dev-"             # dev-<票号>
   mtSessionPrefix: "mt-"               # mt-<票号>
   worktreeRoot: D:/code/yangzhou-wt    # D:/code/yangzhou-wt-<票号>
