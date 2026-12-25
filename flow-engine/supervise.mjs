@@ -1,0 +1,425 @@
+#!/usr/bin/env node
+// 通用进程守护(MIANYANG-21 / 设计 §8.1):pid 判活 → 崩溃重启(3 次/小时上限)→ 心跳停滞告警。
+// 零依赖;只守护一个对象,配置见 project.yangzhou.yaml 的 automation.supervise。
+import { spawn } from "node:child_process";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const WINDOW_MS = 60 * 60 * 1000;
+
+/** pid 探活;EPERM = 存在但无权限,视为活。 */
+export function pidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/** 读 lock 文件:支持 {"pid":123}(qa-runner) 或纯数字;缺失/损坏=0。 */
+export function readLockPid(file) {
+  try {
+    const raw = readFileSync(file, "utf8").trim();
+    if (!raw) return 0;
+    const p = raw.startsWith("{") ? JSON.parse(raw).pid : raw;
+    const n = Number(p);
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function pruneRestarts(times, now, windowMs = WINDOW_MS) {
+  return (times || []).filter((t) => Number.isFinite(t) && t <= now && t > now - windowMs);
+}
+
+/** 滚动窗口内剩余重启次数是否还允许再重启。 */
+export function restartGate(times, now, { maxRestartsPerHour = 3, windowMs = WINDOW_MS } = {}) {
+  const recent = pruneRestarts(times, now, windowMs);
+  return { allow: recent.length < maxRestartsPerHour, recent };
+}
+
+export function isStale(lastActivityMs, now, staleMs) {
+  if (!Number.isFinite(lastActivityMs) || lastActivityMs <= 0) return true;
+  return now - lastActivityMs >= staleMs;
+}
+
+/** 心跳日志末尾连续包含 marker 的行数(空行忽略);出现非 idle 行即清零。 */
+export function trailingIdleCount(text, marker = "idle poll") {
+  const lines = String(text || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let n = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].includes(marker)) n++;
+    else break;
+  }
+  return n;
+}
+
+export function isStalled({ lastActivityMs, now, staleMs, queueNonEmpty = false, idleCount = 0, idleRounds = 3 }) {
+  if (isStale(lastActivityMs, now, staleMs)) return true;
+  return Boolean(queueNonEmpty && idleRounds > 0 && idleCount >= idleRounds);
+}
+
+/** 告警第一行固定 [supervise] <对象名> <结论>(Slack 手机推送只露第一行)。 */
+export function formatAlert(name, conclusion, detailLines = []) {
+  return [`[supervise] ${name} ${conclusion}`, ...detailLines.filter(Boolean)].join("\n");
+}
+
+/** 极简 YAML 子集:嵌套 map + 标量 + 行内数组 + 注释(够读 project.yangzhou.yaml)。 */
+export function parseYamlSubset(text) {
+  const root = {};
+  const stack = [{ indent: -1, node: root }];
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = stripComment(raw);
+    if (!line.trim()) continue;
+    const indent = line.match(/^\s*/)[0].length;
+    const m = line.trim().match(/^([^:]+):(?:\s*(.*))?$/);
+    if (!m) continue;
+    const key = m[1].trim().replace(/^["']|["']$/g, "");
+    const valRaw = (m[2] ?? "").trim();
+    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop();
+    const parent = stack[stack.length - 1].node;
+    if (valRaw === "") {
+      const child = {};
+      parent[key] = child;
+      stack.push({ indent, node: child });
+    } else {
+      parent[key] = parseScalar(valRaw);
+    }
+  }
+  return root;
+}
+
+function stripComment(line) {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote && line[i - 1] !== "\\") quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function parseScalar(raw) {
+  const s = raw.trim();
+  if (s.startsWith("[") && s.endsWith("]")) {
+    return s
+      .slice(1, -1)
+      .split(",")
+      .map((x) => parseScalar(x.trim()))
+      .filter((x) => x !== "");
+  }
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+  if (s === "true") return true;
+  if (s === "false") return false;
+  if (s === "null") return null;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  return s;
+}
+
+const expandHome = (p) => (p ? String(p).replace(/^~(?=$|[\\/])/, os.homedir()) : p);
+
+function parseArgs(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith("--")) throw new Error(`未知参数:${a}`);
+    const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (key === "once" || key === "dryRun") {
+      opts[key] = true;
+      continue;
+    }
+    const val = argv[++i];
+    if (val === undefined) throw new Error(`缺少参数值:${a}`);
+    opts[key] = val;
+  }
+  return opts;
+}
+
+export function loadConfig(opts = {}) {
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const configPath = path.resolve(scriptDir, opts.config || "project.yangzhou.yaml");
+  const root = parseYamlSubset(readFileSync(configPath, "utf8"));
+  const auto = root.automation ?? {};
+  const sup = auto.supervise ?? {};
+  const probe = sup.queueProbe ?? {};
+  const name = opts.name || "qa-runner";
+  const script = opts.cmd ? path.resolve(opts.cmd) : auto.qaScript;
+  const cwd = opts.cwd ? path.resolve(opts.cwd) : auto.qaCwd;
+  if (!script) throw new Error("缺少被守护脚本路径(automation.qaScript 或 --cmd)");
+  if (!cwd) throw new Error("缺少工作目录(automation.qaCwd 或 --cwd)");
+  const runsDir = auto.runsDir ? path.resolve(auto.runsDir) : "";
+  const queueUrl = opts.queueUrl !== undefined ? opts.queueUrl : probe.url;
+  return {
+    name,
+    script,
+    cwd,
+    lockFile: opts.lockFile ? path.resolve(opts.lockFile) : path.join(runsDir, "qa-runner.lock"),
+    heartbeatFile: opts.heartbeatFile ? path.resolve(opts.heartbeatFile) : path.join(runsDir, "qa-runner.log"),
+    logFile:
+      opts.logFile
+        ? path.resolve(opts.logFile)
+        : sup.logFile || path.join("D:/data/mianyang/flow", root.project || "project", `supervise-${name}.log`),
+    webhookFile: opts.webhookFile ? path.resolve(opts.webhookFile) : root.notify?.webhookFile,
+    intervalMs: Number(opts.intervalMs ?? sup.intervalMs ?? 60_000),
+    staleMinutes: Number(opts.staleMin ?? sup.staleMinutes ?? root.limits?.ciHangMinutes ?? 30),
+    maxRestartsPerHour: Number(opts.maxRestarts ?? sup.maxRestartsPerHour ?? 3),
+    idleRounds: Number(opts.idleRounds ?? sup.idleRounds ?? 3),
+    idleMarker: sup.idleMarker || "idle poll",
+    queueProbe: queueUrl
+      ? {
+          url: queueUrl,
+          tokenFile: expandHome(opts.queueTokenFile !== undefined ? opts.queueTokenFile : probe.tokenFile),
+          status: opts.queueStatus !== undefined ? opts.queueStatus : probe.status,
+        }
+      : null,
+    once: Boolean(opts.once),
+    dryRun: Boolean(opts.dryRun),
+  };
+}
+
+function createLogger(cfg) {
+  if (!cfg.dryRun && cfg.logFile) mkdirSync(path.dirname(cfg.logFile), { recursive: true });
+  return (msg) => {
+    const line = `[supervise] ${new Date().toISOString()} ${msg}`;
+    if (!cfg.dryRun && cfg.logFile) {
+      try {
+        appendFileSync(cfg.logFile, line + "\n");
+      } catch {
+        /* 日志失败不阻断守护 */
+      }
+    }
+    console.log(line);
+  };
+}
+
+function fileMtime(file) {
+  try {
+    return statSync(file).mtimeMs || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readTail(file, maxBytes = 65_536) {
+  try {
+    const st = statSync(file);
+    if (!st.size) return "";
+    const start = Math.max(0, st.size - maxBytes);
+    const buf = Buffer.alloc(st.size - start);
+    const fd = openSync(file, "r");
+    try {
+      readSync(fd, buf, 0, buf.length, start);
+    } finally {
+      closeSync(fd);
+    }
+    return buf.toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+async function probeQueue(probe) {
+  if (!probe?.url) return { count: 0, error: null };
+  try {
+    let token = "";
+    const tokenFile = expandHome(probe.tokenFile);
+    if (tokenFile && existsSync(tokenFile)) {
+      token = JSON.parse(readFileSync(tokenFile, "utf8")).token || "";
+    }
+    const r = await fetch(probe.url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const items = await r.json();
+    if (!Array.isArray(items)) throw new Error("响应不是数组");
+    return { count: items.filter((i) => i.status === probe.status && !i.blocked).length, error: null };
+  } catch (e) {
+    return { count: 0, error: e.message ?? String(e) };
+  }
+}
+
+async function sendSlack(webhookFile, text, log) {
+  if (!webhookFile || !existsSync(webhookFile)) {
+    log("slack skipped:webhook 文件不存在");
+    return false;
+  }
+  const url = readFileSync(webhookFile, "utf8").trim();
+  if (!url) {
+    log("slack skipped:webhook 为空");
+    return false;
+  }
+  try {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    log("slack sent");
+    return true;
+  } catch (e) {
+    log(`slack failed:${e.message ?? e}`);
+    return false;
+  }
+}
+
+function spawnChild(cfg) {
+  mkdirSync(path.dirname(cfg.heartbeatFile), { recursive: true });
+  const fd = openSync(cfg.heartbeatFile, "a");
+  try {
+    const child = spawn(process.execPath, [cfg.script], {
+      cwd: cfg.cwd,
+      detached: true,
+      stdio: ["ignore", fd, fd],
+      windowsHide: true,
+    });
+    child.unref();
+    return child.pid || 0;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+async function alert(cfg, log, conclusion, detailLines) {
+  const text = formatAlert(cfg.name, conclusion, detailLines);
+  log(`ALERT ${conclusion} :: ${detailLines.join(" | ")}`);
+  if (cfg.dryRun) {
+    console.log(text);
+    return;
+  }
+  await sendSlack(cfg.webhookFile, text, log);
+}
+
+const fmtTime = (ms) => new Date(ms).toISOString().slice(11, 19);
+
+async function tick(cfg, state, log) {
+  const now = Date.now();
+  const lockPid = readLockPid(cfg.lockFile);
+  let livePid = 0;
+  if (pidAlive(lockPid)) livePid = lockPid;
+  else if (state.spawnPid && pidAlive(state.spawnPid)) livePid = state.spawnPid;
+
+  if (!livePid) {
+    if (cfg.once) {
+      log(`once: dead pid=${lockPid || 0}(不重启)`);
+      return;
+    }
+    const gate = restartGate(state.restartTimes, now, cfg);
+    state.restartTimes = gate.recent;
+    if (!gate.allow) {
+      if (!state.limitAlerted) {
+        state.limitAlerted = true;
+        await alert(cfg, log, `重启超限(>=${cfg.maxRestartsPerHour}/小时)`, [
+          `上一 pid: ${lockPid || 0};窗口内重启: ${gate.recent.map(fmtTime).join(", ")}`,
+        ]);
+      }
+      return;
+    }
+    state.limitAlerted = false;
+    state.stallAlerted = false;
+    let childPid = 0;
+    try {
+      // dry-run:不启动子进程,只报告将重启
+      if (cfg.dryRun) log(`dry-run: 将重启(dead pid=${lockPid || 0})`);
+      else childPid = spawnChild(cfg);
+    } catch (e) {
+      log(`restart failed:${e.message ?? e}`);
+    }
+    if (!cfg.dryRun) {
+      state.restartTimes.push(now);
+      state.spawnPid = childPid;
+      state.spawnedAt = now;
+      log(childPid ? `restart pid=${childPid} was=${lockPid || 0}` : `restart-failed was=${lockPid || 0}`);
+    }
+    return;
+  }
+
+  if (!state.adoptLogged) {
+    state.adoptLogged = true;
+    state.adoptedAt = now;
+    log(`${cfg.once ? "once: " : ""}alive pid=${livePid}`);
+  }
+
+  const mtime = fileMtime(cfg.heartbeatFile);
+  const lastActivityMs = state.spawnedAt > 0 ? Math.max(mtime, state.spawnedAt) : mtime || state.adoptedAt || state.startedAt;
+  let queueCount = 0;
+  let queueNonEmpty = false;
+  if (cfg.queueProbe?.url) {
+    const q = await probeQueue(cfg.queueProbe);
+    if (q.error) log(`queue probe error:${q.error}`);
+    else {
+      queueCount = q.count;
+      queueNonEmpty = q.count > 0;
+    }
+  }
+  const idleCount = trailingIdleCount(readTail(cfg.heartbeatFile), cfg.idleMarker);
+  const staleMs = cfg.staleMinutes * 60_000;
+  const stalled = isStalled({ lastActivityMs, now, staleMs, queueNonEmpty, idleCount, idleRounds: cfg.idleRounds });
+  if (stalled) {
+    if (!state.stallAlerted) {
+      state.stallAlerted = true;
+      const ageMin = lastActivityMs ? ((now - lastActivityMs) / 60_000).toFixed(1) : "?";
+      await alert(cfg, log, "停滞", [
+        `心跳日志 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});队列非空=${queueCount},尾部 idle 轮数=${idleCount}`,
+      ]);
+    }
+  } else if (state.stallAlerted) {
+    state.stallAlerted = false;
+    log("heartbeat recovered");
+  }
+}
+
+async function main() {
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  let cfg;
+  try {
+    cfg = loadConfig(opts);
+  } catch (e) {
+    console.error(`supervise 配置错误:${e.message}`);
+    process.exit(2);
+  }
+  if (!Number.isFinite(cfg.intervalMs) || cfg.intervalMs <= 0) cfg.intervalMs = 60_000;
+  const log = createLogger(cfg);
+  log(`start name=${cfg.name} cmd=${cfg.script} cwd=${cfg.cwd} interval=${cfg.intervalMs}ms stale=${cfg.staleMinutes}min`);
+  const state = {
+    restartTimes: [],
+    spawnPid: 0,
+    spawnedAt: 0,
+    stallAlerted: false,
+    limitAlerted: false,
+    adoptLogged: false,
+    startedAt: Date.now(),
+    adoptedAt: 0,
+  };
+  for (;;) {
+    await tick(cfg, state, log);
+    if (cfg.once) break;
+    await new Promise((r) => setTimeout(r, cfg.intervalMs));
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
