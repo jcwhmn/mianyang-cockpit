@@ -1,6 +1,19 @@
 /** 后端只读 API(端口 8090)。单机单人:环境变量可覆盖。 */
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:8090';
 
+export type AutoModelConfigView = {
+  chain: string[];
+  timeWindows: Array<{ from: number; to: number; chain: string[] }>;
+  models: Record<string, string>;
+  cooldownMs: number;
+  cooldownEscalatedMs: number;
+  neverAutoSelect: string[];
+};
+/** MIANYANG-29:config = 生效值(文件缺失/非法时回内置默认,后者带 error),raw = 文件原文。 */
+export type AutoModelSettingsView = {
+  path: string; exists: boolean; raw?: string; error?: string; config: AutoModelConfigView;
+};
+
 export type ProjectSummary = { project: string; sessions: number; records: number; lastTs: string | null; cost: number };
 export type SessionSummary = {
   sessionHash: string; startedAt: string; endedAt: string; turns: number; cost: number; models: string[];
@@ -135,6 +148,17 @@ export const api = {
           Object.entries(p).filter(([, v]) => v !== undefined && v !== '') as [string, string][],
         ).toString(),
     ),
+  autoModelSettings: () => get<AutoModelSettingsView>('/api/settings/auto-model'),
+  /** 400 时把后端给的校验原因透出来(否则用户只看到 "400 Bad Request")。 */
+  saveAutoModelSettings: async (body: unknown) => {
+    const res = await fetch(`${API_BASE}/api/settings/auto-model`, {
+      method: 'PUT', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((payload as { message?: string; error?: string } | null)?.message ?? `HTTP ${res.status}`);
+    return payload as AutoModelSettingsView;
+  },
+  resetAutoModelSettings: () => send<AutoModelSettingsView>('DELETE', '/api/settings/auto-model'),
   labels: () => get<LabelRow[]>('/api/labels'),
   createLabel: (name: string) => send<LabelRow>('POST', '/api/labels', { name }),
   renameLabel: (id: number, name: string) => send<LabelRow>('PUT', `/api/labels/${id}`, { name }),
