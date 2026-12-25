@@ -1,0 +1,56 @@
+# flow-engine
+
+流程引擎与进程守护（设计见 `D:/obsidian/projects/mianyang/V2-YangZhouAI-流程引擎化-设计.md`）。
+
+## S1 通用守护 `supervise.mjs`
+
+配置在 `project.yangzhou.yaml` 的 `automation.supervise`（默认对象 = QA Runner）。
+行为：读 `qa-runner.lock` 判活 → 不活则重启（滚动 1 小时最多 3 次，超限发一次 Slack 告警）；
+心跳日志（子进程 stdout/stderr 追加到 `.qa-runs/qa-runner.log`）超过 30 分钟无新增，或队列非空且尾部连续 3 轮 `idle poll…` → Slack 告警（每次停滞只发一次）。
+自身事件日志：`D:/data/mianyang/flow/yangzhou/supervise-qa-runner.log`（含 `restart pid=<新> was=<旧>`）。
+
+### 运行
+
+```bash
+cd D:/code/mianyang/flow-engine
+node supervise.mjs --config project.yangzhou.yaml                 # 常驻
+node supervise.mjs --config project.yangzhou.yaml --once --dry-run # 只检查，不重启、不发 Slack、不写盘
+node supervise.mjs --config project.yangzhou.yaml --interval-ms 2000 --stale-min 1  # 调试覆盖
+```
+
+常用覆盖参数：`--name` `--cmd` `--cwd` `--lock-file` `--heartbeat-file` `--log-file`
+`--webhook-file` `--queue-url` `--queue-token-file` `--queue-status` `--max-restarts`
+`--idle-rounds` `--once` `--dry-run`。退出码：0 正常 / 2 配置或用法错。
+
+测试（纯函数 + 配置解析）：
+
+```bash
+cd D:/code/mianyang
+node --test flow-engine/supervise.test.mjs
+```
+
+### Windows 计划任务（用户登录时启动）
+
+按设计 §8.1：命令写主仓脚本绝对路径。**由用户在合并后执行**（本仓库不自动改机器任务）：
+
+```powershell
+# 建任务（用户登录时启动）
+$action = New-ScheduledTaskAction `
+  -Execute "C:\nvm4w\nodejs\node.exe" `
+  -Argument 'D:\code\mianyang\flow-engine\supervise.mjs --config D:\code\mianyang\flow-engine\project.yangzhou.yaml' `
+  -WorkingDirectory 'D:\code\mianyang\flow-engine'
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+Register-ScheduledTask -TaskName "mianyang-supervise-yangzhou" -Action $action -Trigger $trigger `
+  -Description "mianyang S1 通用守护(yangzhou QA Runner)"
+
+# 查看 / 删除
+Get-ScheduledTask -TaskName "mianyang-supervise-yangzhou" | Format-List TaskName,State
+Unregister-ScheduledTask -TaskName "mianyang-supervise-yangzhou" -Confirm:$false
+```
+
+（`where node` 查本机 node 绝对路径；当前机器是 `C:\nvm4w\nodejs\node.exe`。）
+
+### 告警
+
+读 `D:/data/mianyang/slack-webhook.txt` 的 webhook，POST `{"text": ...}`；第一行固定
+`[supervise] <对象名> <结论>`（Slack 手机推送只露第一行）。webhook 文件缺失/发送失败只记自身日志，不阻断守护。

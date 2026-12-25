@@ -1,0 +1,65 @@
+# 流程引擎配置契约(设计 v0.4 §14)。yangzhou = 第一份;代码里不写死项目信息。
+project: yangzhou
+tracker:
+  kind: yz-rest
+  server: http://localhost:8080        # prod/PM 数据
+  projectKey: YPJ
+  bin: C:/Users/Administrator/bin/yz.cmd
+  sessionFile: ~/.yangzhou/sessions/localhost-8080.json
+vcs:
+  kind: github
+  repo: jcwhmn/yangzhou
+  mainBranch: main
+  headPrefix: "feat/"                  # 用于从分支名反推票号
+automation:
+  qaScript: D:/code/yangzhou/script/qa-runner/main.mjs
+  qaCwd: D:/code/yangzhou-qa
+  runsDir: D:/code/yangzhou-qa/.qa-runs
+  serialPort: 8082
+  supervise:
+    intervalMs: 60000
+    staleMinutes: 30
+    maxRestartsPerHour: 3
+    idleRounds: 3
+    idleMarker: "idle poll"
+    logFile: D:/data/mianyang/flow/yangzhou/supervise-qa-runner.log
+    queueProbe:
+      url: http://localhost:8080/api/projects/YPJ/items
+      tokenFile: ~/.yangzhou/sessions/localhost-8080.json
+      status: QA
+test:
+  devWeb: http://localhost:3001
+  devApi: http://localhost:8081
+  prodWeb: http://localhost:3000
+  prodApi: http://localhost:8080
+  infraScript: D:/code/yangzhou/script/app-infra.ps1
+agent:
+  bin: pi
+  devSessionPrefix: "dev-"             # dev-<票号>
+  mtSessionPrefix: "mt-"               # mt-<票号>
+  worktreeRoot: D:/code/yangzhou-wt    # D:/code/yangzhou-wt-<票号>
+  maxSessions: 2                        # 并发唤醒上限(= WIP)
+notify:
+  kind: slack-bot
+  tokenFile: D:/data/mianyang/slack-app-tokens.json
+  channelActions: C_ACT                # 需人动作(顶层 + thread)
+  channelOps: C_OPS                    # 异常告警
+  channelStats: C_STATS                # 日报
+  webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向
+policy:
+  # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
+  auto: [close-chain, create-pr, qa-rework-notify, verify-ping, worktree-clean]
+  ask: [fallback-done, close-duplicate, rerun-ci, cross-line-status, mt-prep-request]
+  never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
+limits:
+  askTimeoutHours: 4                   # 卡片提醒一次,永不自动执行
+  ciHangMinutes: 30
+  staleDays: 3
+  maxWakesPerHour: 6
+stages:                                # 引擎不假设固定态名,按序声明
+  todo: "To Do"
+  wip: "In Progress"
+  verify: "QA"
+  manual: "Manual Test"
+  review: "In Review"
+  done: "Done"
