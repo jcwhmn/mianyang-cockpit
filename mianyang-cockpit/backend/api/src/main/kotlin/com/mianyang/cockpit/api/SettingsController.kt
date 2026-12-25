@@ -39,6 +39,8 @@ class SettingsController(
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, e.detail)
         }
         Files.createDirectories(file.parent)
+        // MIANYANG-29:写前备份(只留最近一份 .bak),误保存可一键回到上版
+        if (Files.exists(file)) Files.copy(file, Path.of("$file.bak"), StandardCopyOption.REPLACE_EXISTING)
         val tmp = Files.createTempFile(file.parent, "auto-model-config", ".tmp")
         Files.writeString(tmp, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(body) + "\n")
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
