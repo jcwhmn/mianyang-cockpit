@@ -238,7 +238,7 @@ test("S5-5:ask 发卡幂等 + 缺 revert 升 never + dryRun 零副作用", async
   assert.ok(!env.sent[1].text.includes("#2 同意"));
 });
 
-test("S5-6:超 4h 仅提醒一次,不自动执行,票面不变", async () => {
+test("S5-6:超 4h 提醒一次、8h 升级一次(MIANYANG-53),不自动执行,票面不变", async () => {
   const env = lifecycleEnv();
   const find = {
     ticket: "YPJ-7",
@@ -263,9 +263,21 @@ test("S5-6:超 4h 仅提醒一次,不自动执行,票面不变", async () => {
   assert.equal(ask.state, "pending", "超时不自动执行");
   assert.equal(env.statusWrites.length, 0, "票面状态不变");
 
-  const later = await executeActions([find], env.ctx({ now: NOW + 10 * 3600_000 }));
+  // MIANYANG-53:提醒后再过 askEscalateHours(4h)→ 升级一条,带阻塞时长
+  const soonAfter = await executeActions([find], env.ctx({ now: NOW + 7 * 3600_000 }));
+  assert.equal(soonAfter.escalations.length, 0, "提醒后未满 4h 不升级");
+  const escalated = await executeActions([find], env.ctx({ now: NOW + 8 * 3600_000 + 2000 }));
+  assert.equal(escalated.escalations.length, 1);
+  assert.equal(env.sent.length, 3);
+  assert.match(env.sent[2].text, /\[#1\] 升级/);
+  assert.match(env.sent[2].text, /已阻塞 8\.0h/);
+  assert.ok(ask.escalatedAt);
+  assert.equal(ask.state, "pending", "升级同样不自动执行");
+
+  const later = await executeActions([find], env.ctx({ now: NOW + 20 * 3600_000 }));
   assert.equal(later.reminders.length, 0);
-  assert.equal(env.sent.length, 2, "只提醒一次");
+  assert.equal(later.escalations.length, 0);
+  assert.equal(env.sent.length, 3, "提醒/升级各只发一次");
 });
 
 test("S5-7:同意回执 → fallback-done 执行 + 台账含 revert;重复回执不重复执行;跳过丢弃", async () => {

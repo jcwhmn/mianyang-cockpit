@@ -62,11 +62,14 @@ notify:
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
   # 只列有实现的动作(MIANYANG-49):无 ACTION_MAP 实现的不要写进来 —— 否则卡片是假按钮
-  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean]
+  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean, alert]   # alert:MIANYANG-53 全局告警(空转/降级/0票/失败)
   ask: [fallback-done, mt-prep-request, spec-card]
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
-  askTimeoutHours: 4                   # 卡片提醒一次,永不自动执行
+  askTimeoutHours: 4                   # 卡片超时提醒一次,永不自动执行
+  askEscalateHours: 4                  # MIANYANG-53:提醒后再 N 小时仍无回执 → 升级一条(带阻塞时长)
+  idleAlertHours: 6                    # MIANYANG-53:全局无状态迁移/新 commit/执行动作超此值 → 告警
+  zeroTicketRounds: 3                  # MIANYANG-53:连续 N 轮 0 票 → 告警
   ciHangMinutes: 30
   staleDays: 3
   maxWakesPerHour: 6

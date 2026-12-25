@@ -8,6 +8,7 @@ import { fallbackDone } from "./fallback-done.mjs";
 import { wakeDev } from "./wake-dev.mjs";
 import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
+import { sendAlert } from "./alert.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -18,6 +19,7 @@ const ACTION_MAP = {
   "mt-prep-request": wakeMt,
   "mt-clean": wakeMt,
   dispatch,
+  alert: sendAlert,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
@@ -78,6 +80,7 @@ export function registerAsk(state, finding, { tier, revert = "", now = Date.now(
     decision: null,
     decidedAt: null,
     remindedAt: null,
+    escalatedAt: null,
     executedAt: null,
   };
   state.asks[key] = ask;
@@ -152,33 +155,63 @@ async function handleAskFindings(findings, ctx) {
 
 async function remindExpiredAsks(ctx) {
   const timeoutHours = Number(ctx.cfg?.limits?.askTimeoutHours ?? 4);
+  const escalateHours = Number(ctx.cfg?.limits?.askEscalateHours ?? timeoutHours);
   const timeoutMs = timeoutHours * 3600_000;
+  const escalateMs = escalateHours * 3600_000;
   const notifier = ctx.adapters?.notifier;
   const reminders = [];
+  const escalations = [];
+  const send = async (ask, text) => {
+    if (!notifier?.send) return;
+    try {
+      await notifier.send({ ticket: ask.ticket, category: "flow", text, state: ctx.state });
+    } catch (e) {
+      ctx.log?.(`[warn] 提醒发送失败 #${ask.id}:${e.message ?? e}`);
+    }
+  };
   for (const ask of Object.values(ctx.state.asks ?? {})) {
-    if (ask.tier !== "ask" || ask.state !== "pending" || ask.remindedAt) continue;
+    if (ask.tier !== "ask" || ask.state !== "pending") continue;
     const created = Date.parse(ask.createdAt ?? "");
-    if (!Number.isFinite(created) || ctx.now - created < timeoutMs) continue;
-    if (ctx.dryRun) {
-      reminders.push({ id: ask.id, dry: true });
+    if (!Number.isFinite(created)) continue;
+    const blockedH = ((ctx.now - created) / 3600_000).toFixed(1);
+
+    if (!ask.remindedAt) {
+      if (ctx.now - created < timeoutMs) continue;
+      if (ctx.dryRun) {
+        reminders.push({ id: ask.id, dry: true });
+        continue;
+      }
+      await send(
+        ask,
+        `[#${ask.id}] 提醒  ${ask.action}  ${ask.target}\n` +
+          `      超过 ${timeoutHours}h 未回执(已阻塞 ${blockedH}h),默认不执行;回执:#${ask.id} 同意 / #${ask.id} 跳过`,
+      );
+      ask.remindedAt = new Date(ctx.now).toISOString();
+      reminders.push({ id: ask.id, ticket: ask.ticket });
+      ctx.log?.(`[ask ] #${ask.id} 超时 ${timeoutHours}h 提醒(已阻塞 ${blockedH}h)`);
       continue;
     }
-    const text =
-      `[#${ask.id}] 提醒  ${ask.action}  ${ask.target}\n` +
-      `      超过 ${timeoutHours}h 未回执,默认不执行;回执:#${ask.id} 同意 / #${ask.id} 跳过`;
-    if (notifier?.send) {
-      try {
-        await notifier.send({ ticket: ask.ticket, category: "flow", text, state: ctx.state });
-      } catch (e) {
-        ctx.log?.(`[warn] 提醒发送失败 #${ask.id}:${e.message ?? e}`);
-      }
+
+    // MIANYANG-53(S11 §2.4):提醒后再过 escalateHours 仍无回执 → 升级一条(带阻塞时长)
+    if (ask.escalatedAt) continue;
+    const reminded = Date.parse(ask.remindedAt);
+    if (!Number.isFinite(reminded) || ctx.now - reminded < escalateMs) continue;
+    if (ctx.dryRun) {
+      escalations.push({ id: ask.id, dry: true });
+      continue;
     }
-    ask.remindedAt = new Date(ctx.now).toISOString();
-    reminders.push({ id: ask.id, ticket: ask.ticket });
-    ctx.log?.(`[ask ] #${ask.id} 超时 ${timeoutHours}h 仅提醒一次`);
+    await send(
+      ask,
+      `[#${ask.id}] 升级  ${ask.action}  ${ask.target}\n` +
+        `      已阻塞 ${blockedH}h(超过 ${timeoutHours}h 提醒 + ${escalateHours}h 升级);超时一律不执行。\n` +
+        `      回执:#${ask.id} 同意 / #${ask.id} 跳过`,
+    );
+    ask.escalatedAt = new Date(ctx.now).toISOString();
+    escalations.push({ id: ask.id, ticket: ask.ticket });
+    ctx.log?.(`[ask ] #${ask.id} 已阻塞 ${blockedH}h,升级(只发一次)`);
   }
-  if (reminders.length && !ctx.dryRun) ctx.saveState?.();
-  return reminders;
+  if ((reminders.length || escalations.length) && !ctx.dryRun) ctx.saveState?.();
+  return { reminders, escalations };
 }
 
 /** 轮询 Slack thread 回执:同意 → approved;跳过 → skipped;幂等只消费一次。 */
@@ -284,6 +317,6 @@ export async function executeActions(findings, ctx) {
   }
   const asks = await handleAskFindings(findings, ctx);
   planned.push(...asks.planned);
-  const reminders = await remindExpiredAsks(ctx);
-  return { executed, planned, cards: asks.cards, reminders, note: "MIANYANG-24/25" };
+  const { reminders, escalations } = await remindExpiredAsks(ctx);
+  return { executed, planned, cards: asks.cards, reminders, escalations, note: "MIANYANG-24/25" };
 }
