@@ -130,7 +130,8 @@ export function TimelineBoard({
     const onWheel = (e: WheelEvent) => {
       if (loading.current) return;
       if (e.deltaY > 0 && nearBottom() && hasOlder) fetchBatch('old');
-      else if (e.deltaY < 0 && nearTop() && newestOffset > 0) fetchBatch('new');
+      // 到顶继续上滚一律查新(fetchBatch('new') 在 offset=0 时重查库);newestOffset>0 只在直达旧轮时成立
+      else if (e.deltaY < 0 && nearTop()) fetchBatch('new');
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: true });
@@ -138,7 +139,7 @@ export function TimelineBoard({
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [fetchBatch, hasOlder, newestOffset]);
+  }, [fetchBatch, hasOlder]);
 
   // 逐轮渲染:跨日插日期行,session 变化插重启线
   const rows: Array<
