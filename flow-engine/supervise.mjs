@@ -187,6 +187,11 @@ export function loadConfig(opts = {}) {
     webhookFile: opts.webhookFile ? path.resolve(opts.webhookFile) : root.notify?.webhookFile,
     intervalMs: Number(opts.intervalMs ?? sup.intervalMs ?? 60_000),
     staleMinutes: Number(opts.staleMin ?? (isBoss ? boss.staleMinutes : sup.staleMinutes) ?? root.limits?.ciHangMinutes ?? 30),
+    childLogFile: opts.childLogFile
+      ? path.resolve(opts.childLogFile)
+      : isBoss
+        ? path.resolve(boss.childLogFile ?? path.join(path.dirname(path.resolve(boss.heartbeatFile)), "boss.out.log"))
+        : null,
     maxRestartsPerHour: Number(opts.maxRestarts ?? sup.maxRestartsPerHour ?? 3),
     idleRounds: Number(opts.idleRounds ?? sup.idleRounds ?? 3),
     idleMarker: sup.idleMarker || "idle poll",
@@ -291,8 +296,11 @@ async function sendSlack(webhookFile, text, log) {
 }
 
 function spawnChild(cfg) {
-  mkdirSync(path.dirname(cfg.heartbeatFile), { recursive: true });
-  const fd = openSync(cfg.heartbeatFile, "a");
+  // MIANYANG-49:子进程 stdout/stderr 落 childLogFile(boss 的 heartbeat 是 cycle.jsonl,不能被非 JSON 行污染);
+  // 未给 childLogFile 的对象(qa-runner)保持原口径 = 写 heartbeat 文件(尾部 idle 检测靠它)
+  const target = cfg.childLogFile || cfg.heartbeatFile;
+  mkdirSync(path.dirname(target), { recursive: true });
+  const fd = openSync(target, "a");
   try {
     const child = spawn(process.execPath, [cfg.script], {
       cwd: cfg.cwd,

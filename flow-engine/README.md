@@ -1,6 +1,6 @@
 # flow-engine
 
-流程引擎与进程守护（设计见 `D:/obsidian/projects/mianyang/V2-YangZhouAI-流程引擎化-设计.md`）。
+**现状真相(as-built)= `D:/obsidian/projects/mianyang/flow-engine-流程.md`** —— 运行拓扑 / 节点×子状态×动作表 / 失败恢复 / 运维 / 漏洞台账。设计意图见 `V2-YangZhouAI-流程引擎化-设计.md`;下面 S1–S10 是各票当时的实现口径,可能已漂移。
 
 ## S1 通用守护 `supervise.mjs`
 
