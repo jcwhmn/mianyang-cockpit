@@ -111,3 +111,12 @@ node --test flow-engine/*.test.mjs
 ```
 
 配置：`notify.tokenFile`（默认 `D:/data/mianyang/slack-app-tokens.json`，键 `botToken`）、`channelActions/channelOps/channelStats`（须填真实 channel ID，现 yaml 里 `C_ACT/C_OPS/C_STATS` 是占位）、`webhookFile`。口径见 `D:/obsidian/projects/mianyang/flow-engine-S5-slack-cards.md`。
+
+## S6 审批信号通道 `signals.mjs`
+
+- 票面 comment 精确格式：`spec 通过` / `spec 打回:<意见>` / `通过`(手测)；Slack 票 thread 回复同 spec 两式 + ✅/❌ reaction（跳过 `[#id] ask/never` 决策卡）。
+- 幂等按 commentId / slack message ts(+reaction) 记入 `state.signals[ticket].seen*`；通过置 `spec:<票>:v<n>` done 并写 `next=wake-dev(impl)`，打回轮次 +1 写 `next=wake-dev(revise-spec)`；手测通过按 activity「进入 In Progress 前最后一次 assigned/reassigned」回派原开发者并交 `create-pr`。
+- `wake-dev` 进程本体属 MIANYANG-27；`consumeSignals` 在 `runOnce` 中先于动作执行，`--dry-run` 只列 planned 不改状态。
+
+口径见 `D:/obsidian/projects/mianyang/flow-engine-S6-signals.md`。
+

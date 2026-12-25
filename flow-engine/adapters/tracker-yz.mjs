@@ -50,7 +50,12 @@ export function createTracker(cfg, deps = {}) {
       return request("PATCH", `/api/items/${itemId}`, { statusItemId });
     },
     comment: (itemId, body) => request("POST", `/api/items/${itemId}/comments`, { body }),
-    assign: notImplemented("assign"),
+    async assign(itemId, displayName) {
+      const members = (await request("GET", "/api/members")) ?? [];
+      const hit = members.find((m) => m.displayName === displayName);
+      if (!hit) throw new Error(`tracker-yz.assign: 成员不存在「${displayName}」`);
+      return request("PUT", `/api/items/${itemId}/assignee`, { assigneeItemId: hit.memberId });
+    },
     applyBoardOrder: notImplemented("applyBoardOrder"),
   };
 }
