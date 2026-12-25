@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // 通用进程守护(MIANYANG-21 / 设计 §8.1):pid 判活 → 崩溃重启(3 次/小时上限)→ 心跳停滞告警。
 // 零依赖;只守护一个对象,配置见 project.yangzhou.yaml 的 automation.supervise。
-import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WINDOW_MS = 60 * 60 * 1000;
+const LOCK_TIME_TOLERANCE_MS = 5_000;
+const DEFAULT_MAX_CONSECUTIVE_FAILURES = 5;
 
 /** pid 探活;EPERM = 存在但无权限,视为活。 */
 export function pidAlive(pid) {
@@ -23,14 +25,132 @@ export function pidAlive(pid) {
 
 /** 读 lock 文件:支持 {"pid":123}(qa-runner) 或纯数字;缺失/损坏=0。 */
 export function readLockPid(file) {
+  return readLockInfo(file).pid;
+}
+
+/** 读 lock 身份:{"pid":N,"startedAt":ISO,"script":path};旧格式只有 pid 也兼容。 */
+export function readLockInfo(file) {
+  const empty = { pid: 0, startedAtMs: 0, script: "" };
   try {
     const raw = readFileSync(file, "utf8").trim();
-    if (!raw) return 0;
-    const p = raw.startsWith("{") ? JSON.parse(raw).pid : raw;
-    const n = Number(p);
-    return Number.isInteger(n) && n > 0 ? n : 0;
+    if (!raw) return empty;
+    if (!raw.startsWith("{")) {
+      const n = Number(raw);
+      return { ...empty, pid: Number.isInteger(n) && n > 0 ? n : 0 };
+    }
+    const o = JSON.parse(raw);
+    const pid = Number(o.pid);
+    const startedAtMs = o.startedAt ? Date.parse(o.startedAt) : 0;
+    return {
+      pid: Number.isInteger(pid) && pid > 0 ? pid : 0,
+      startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0,
+      script: o.script ? String(o.script) : "",
+    };
   } catch {
-    return 0;
+    return empty;
+  }
+}
+
+/** Windows 进程身份:PowerShell Get-CimInstance -> {pid, createdAtMs, commandLine};进程不存在=null。 */
+export function queryProcess(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  if (process.platform !== "win32") {
+    try {
+      process.kill(n, 0);
+      return { pid: n, createdAtMs: 0, commandLine: "" };
+    } catch {
+      return null;
+    }
+  }
+  const ps = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p = Get-CimInstance Win32_Process -Filter 'ProcessId=${n}'; if ($p) { @{ pid = $p.ProcessId; createdAt = $p.CreationDate.ToUniversalTime().ToString('o'); commandLine = $p.CommandLine } | ConvertTo-Json -Compress }`;
+  const out = String(
+    execFileSync("powershell", ["-NoProfile", "-Command", ps], {
+      encoding: "utf8",
+      timeout: 8_000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    }) || "",
+  ).trim();
+  if (!out) return null;
+  const j = JSON.parse(out);
+  const createdAtMs = Date.parse(j.createdAt || "") || 0;
+  return { pid: Number(j.pid), createdAtMs, commandLine: j.commandLine || "" };
+}
+
+const normPath = (p) => String(p || "").replace(/\\/g, "/").toLowerCase();
+
+/** 判活 = pid 存在 ∧ 启动时间(±5s) ∧ 命令行匹配;lock 可传文件或 readLockInfo 的结果。 */
+export function checkLockOwner(lockOrFile, { expectedScript = "", query = queryProcess, alive = pidAlive, toleranceMs = LOCK_TIME_TOLERANCE_MS } = {}) {
+  const lock = typeof lockOrFile === "string" ? readLockInfo(lockOrFile) : lockOrFile || { pid: 0 };
+  if (!lock.pid) return { alive: false, pid: 0, reason: "no-lock" };
+  if (!alive(lock.pid)) return { alive: false, pid: lock.pid, reason: "dead" };
+  let info;
+  try {
+    info = query(lock.pid);
+  } catch (e) {
+    // 身份探针本身故障时保守认活,避免把健康进程误杀成重启风暴
+    return { alive: true, pid: lock.pid, reason: "probe-error", error: e.message ?? String(e) };
+  }
+  if (!info) return { alive: false, pid: lock.pid, reason: "dead" };
+  if (Number(info.pid) !== lock.pid) return { alive: false, pid: lock.pid, reason: "mismatch", detail: "pid" };
+  if (lock.startedAtMs > 0 && info.createdAtMs > 0 && Math.abs(info.createdAtMs - lock.startedAtMs) > toleranceMs) {
+    return { alive: false, pid: lock.pid, reason: "mismatch", detail: "startedAt" };
+  }
+  const cmd = normPath(info.commandLine);
+  const want = [lock.script, expectedScript].filter(Boolean).map(normPath);
+  if (cmd && want.length > 0 && !want.some((s) => cmd.includes(s))) {
+    return { alive: false, pid: lock.pid, reason: "mismatch", detail: "script" };
+  }
+  return { alive: true, pid: lock.pid, reason: "ok", info };
+}
+
+export function verifyPidIdentity(pid, { script = "", startedAtMs = 0, ...opts } = {}) {
+  return checkLockOwner({ pid: Number(pid) || 0, startedAtMs, script }, { ...opts, expectedScript: script });
+}
+
+/** 守护器状态落盘(闸门/告警去重不能靠内存)。 */
+export function stateFileFor(logFile) {
+  if (!logFile) return "";
+  return /\.log$/i.test(logFile) ? logFile.replace(/\.log$/i, ".state.json") : `${logFile}.state.json`;
+}
+
+export function loadSuperviseState(file) {
+  const empty = { restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: false, limitAlerted: false, adoptedAt: 0 };
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8"));
+    return {
+      restartTimes: Array.isArray(j.restartTimes) ? j.restartTimes.filter((t) => Number.isFinite(t)) : [],
+      spawnPid: Number.isInteger(Number(j.spawnPid)) && Number(j.spawnPid) > 0 ? Number(j.spawnPid) : 0,
+      spawnedAt: Number.isFinite(Number(j.spawnedAt)) ? Number(j.spawnedAt) : 0,
+      stallAlerted: Boolean(j.stallAlerted),
+      limitAlerted: Boolean(j.limitAlerted),
+      adoptedAt: Number.isFinite(Number(j.adoptedAt)) ? Number(j.adoptedAt) : 0,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveSuperviseState(file, state, { dryRun = false } = {}) {
+  if (!file || dryRun) return false;
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    const data = {
+      restartTimes: state.restartTimes || [],
+      spawnPid: state.spawnPid || 0,
+      spawnedAt: state.spawnedAt || 0,
+      stallAlerted: Boolean(state.stallAlerted),
+      limitAlerted: Boolean(state.limitAlerted),
+      adoptedAt: state.adoptedAt || 0,
+      updatedAt: new Date().toISOString(),
+    };
+    writeFileSync(tmp, JSON.stringify(data));
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -166,6 +286,10 @@ export function loadConfig(opts = {}) {
   if (!cwd) throw new Error("缺少工作目录(automation.qaCwd / automation.boss.cwd 或 --cwd)");
   const runsDir = auto.runsDir ? path.resolve(auto.runsDir) : "";
   const queueUrl = isBoss ? null : opts.queueUrl !== undefined ? opts.queueUrl : probe.url;
+  const logFile =
+    opts.logFile
+      ? path.resolve(opts.logFile)
+      : (isBoss ? boss.logFile : sup.logFile) || path.join("D:/data/mianyang/flow", root.project || "project", `supervise-${name}.log`);
   return {
     name,
     script,
@@ -180,10 +304,13 @@ export function loadConfig(opts = {}) {
       : isBoss
         ? path.resolve(boss.heartbeatFile)
         : path.join(runsDir, "qa-runner.log"),
-    logFile:
-      opts.logFile
-        ? path.resolve(opts.logFile)
-        : (isBoss ? boss.logFile : sup.logFile) || path.join("D:/data/mianyang/flow", root.project || "project", `supervise-${name}.log`),
+    logFile,
+    stateFile: opts.stateFile
+      ? path.resolve(opts.stateFile)
+      : isBoss
+        ? path.resolve(boss.stateFile || stateFileFor(logFile))
+        : path.resolve(sup.stateFile || stateFileFor(logFile)),
+    maxConsecutiveFailures: Number(opts.maxFailures ?? sup.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES) || DEFAULT_MAX_CONSECUTIVE_FAILURES,
     webhookFile: opts.webhookFile ? path.resolve(opts.webhookFile) : root.notify?.webhookFile,
     intervalMs: Number(opts.intervalMs ?? sup.intervalMs ?? 60_000),
     staleMinutes: Number(opts.staleMin ?? (isBoss ? boss.staleMinutes : sup.staleMinutes) ?? root.limits?.ciHangMinutes ?? 30),
@@ -327,16 +454,33 @@ async function alert(cfg, log, conclusion, detailLines) {
 
 const fmtTime = (ms) => new Date(ms).toISOString().slice(11, 19);
 
-async function tick(cfg, state, log) {
+export async function tick(cfg, state, log, deps = {}) {
   const now = Date.now();
-  const lockPid = readLockPid(cfg.lockFile);
-  let livePid = 0;
-  if (pidAlive(lockPid)) livePid = lockPid;
-  else if (state.spawnPid && pidAlive(state.spawnPid)) livePid = state.spawnPid;
+  const alive = deps.alive || pidAlive;
+  const query = deps.query || queryProcess;
+  const lock = readLockInfo(cfg.lockFile);
+  const check = checkLockOwner(lock, { expectedScript: cfg.script, query, alive });
+  if (check.reason === "probe-error") log(`identity probe error:${check.error}`);
+  let livePid = check.alive ? check.pid : 0;
+  if (!check.alive && lock.pid && check.reason !== "probe-error") {
+    log(`stale lock: pid=${lock.pid} reason=${check.reason}${check.detail ? `/${check.detail}` : ""}`);
+    if (!cfg.dryRun && !cfg.once) {
+      try {
+        unlinkSync(cfg.lockFile);
+      } catch {
+        /* 已被清理/不可删:下一轮再看 */
+      }
+    }
+  }
+  if (!livePid && state.spawnPid) {
+    const s = verifyPidIdentity(state.spawnPid, { script: cfg.script, startedAtMs: state.spawnedAt, query, alive });
+    if (s.alive) livePid = state.spawnPid;
+    else state.spawnPid = 0;
+  }
 
   if (!livePid) {
     if (cfg.once) {
-      log(`once: dead pid=${lockPid || 0}(不重启)`);
+      log(`once: dead pid=${lock.pid || 0}(不重启)`);
       return;
     }
     const gate = restartGate(state.restartTimes, now, cfg);
@@ -345,7 +489,7 @@ async function tick(cfg, state, log) {
       if (!state.limitAlerted) {
         state.limitAlerted = true;
         await alert(cfg, log, `重启超限(>=${cfg.maxRestartsPerHour}/小时)`, [
-          `上一 pid: ${lockPid || 0};窗口内重启: ${gate.recent.map(fmtTime).join(", ")}`,
+          `上一 pid: ${lock.pid || 0};窗口内重启: ${gate.recent.map(fmtTime).join(", ")}`,
         ]);
       }
       return;
@@ -355,7 +499,7 @@ async function tick(cfg, state, log) {
     let childPid = 0;
     try {
       // dry-run:不启动子进程,只报告将重启
-      if (cfg.dryRun) log(`dry-run: 将重启(dead pid=${lockPid || 0})`);
+      if (cfg.dryRun) log(`dry-run: 将重启(dead pid=${lock.pid || 0})`);
       else childPid = spawnChild(cfg);
     } catch (e) {
       log(`restart failed:${e.message ?? e}`);
@@ -364,7 +508,8 @@ async function tick(cfg, state, log) {
       state.restartTimes.push(now);
       state.spawnPid = childPid;
       state.spawnedAt = now;
-      log(childPid ? `restart pid=${childPid} was=${lockPid || 0}` : `restart-failed was=${lockPid || 0}`);
+      log(childPid ? `restart pid=${childPid} was=${lock.pid || 0}` : `restart-failed was=${lock.pid || 0}`);
+      if (childPid) await alert(cfg, log, "重启", [`新 pid: ${childPid}; 旧 pid: ${lock.pid || 0}`]);
     }
     return;
   }
@@ -374,7 +519,6 @@ async function tick(cfg, state, log) {
     state.adoptedAt = now;
     log(`${cfg.once ? "once: " : ""}alive pid=${livePid}`);
   }
-
   const mtime = fileMtime(cfg.heartbeatFile);
   const lastActivityMs = state.spawnedAt > 0 ? Math.max(mtime, state.spawnedAt) : mtime || state.adoptedAt || state.startedAt;
   let queueCount = 0;
@@ -404,6 +548,40 @@ async function tick(cfg, state, log) {
   }
 }
 
+export async function runLoop(cfg, state, log, deps = {}) {
+  const tickFn = deps.tickFn || ((c, s, l) => tick(c, s, l, deps));
+  const alertFn = deps.alertFn || ((conclusion, detail) => alert(cfg, log, conclusion, detail));
+  const sleep = deps.sleepMs || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const maxFailures = cfg.maxConsecutiveFailures > 0 ? cfg.maxConsecutiveFailures : DEFAULT_MAX_CONSECUTIVE_FAILURES;
+  let failCount = 0;
+  for (;;) {
+    try {
+      await tickFn(cfg, state, log);
+      failCount = 0;
+    } catch (e) {
+      failCount++;
+      const msg = e.message ?? String(e);
+      try {
+        log(`tick error #${failCount}: ${msg}`);
+      } catch {
+        /* 日志失败也不能带崩主循环 */
+      }
+      if (failCount >= maxFailures) {
+        try {
+          await alertFn(`连续失败退出(>=${maxFailures}次)`, [`最后错误: ${msg}`]);
+        } catch {
+          /* 告警失败仍要退出 */
+        }
+        saveSuperviseState(cfg.stateFile, state, cfg);
+        return { exited: true, reason: "consecutive-failures", failCount };
+      }
+    }
+    saveSuperviseState(cfg.stateFile, state, cfg);
+    if (cfg.once) return { exited: false, failCount };
+    await sleep(cfg.intervalMs);
+  }
+}
+
 async function main() {
   let opts;
   try {
@@ -422,23 +600,19 @@ async function main() {
   if (!Number.isFinite(cfg.intervalMs) || cfg.intervalMs <= 0) cfg.intervalMs = 60_000;
   const log = createLogger(cfg);
   log(`start name=${cfg.name} cmd=${cfg.script} cwd=${cfg.cwd} interval=${cfg.intervalMs}ms stale=${cfg.staleMinutes}min`);
+  const loaded = loadSuperviseState(cfg.stateFile);
   const state = {
-    restartTimes: [],
-    spawnPid: 0,
-    spawnedAt: 0,
-    stallAlerted: false,
-    limitAlerted: false,
+    ...loaded,
     adoptLogged: false,
     startedAt: Date.now(),
-    adoptedAt: 0,
   };
-  for (;;) {
-    await tick(cfg, state, log);
-    if (cfg.once) break;
-    await new Promise((r) => setTimeout(r, cfg.intervalMs));
-  }
+  const res = await runLoop(cfg, state, log);
+  if (res?.exited) process.exit(1);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  main().catch((e) => {
+    console.error(`supervise 致命:${e.message ?? e}`);
+    process.exit(1);
+  });
 }
