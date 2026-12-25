@@ -57,6 +57,7 @@ export const specKey = (ticket, round) => `spec:${ticket}:v${round}`;
 export const wakeDevKey = (ticket, stage, round = 1) => `wake-dev:${ticket}:${stage}:v${round}`;
 export const mtPrepKey = (ticket) => `mt-prep:${ticket}`;
 export const mtCleanKey = (ticket) => `mt-clean:${ticket}`;
+export const dispatchKey = (ticket) => `dispatch:${ticket}`;
 export const fallbackDoneKey = (ticket, prSha) => `fallback-done:${ticket}:${prSha}`;
 export const alertKey = (category, object, bucket) => `${category}:${object}:${bucket}`;
 export const proposalKey = (ticket) => `proposal:${ticket}`;

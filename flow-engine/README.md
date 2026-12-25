@@ -134,3 +134,25 @@ node --test flow-engine/*.test.mjs
 ```
 
 口径见 `D:/obsidian/projects/mianyang/flow-engine-S7-dev-session.md`。
+
+## S8 boss CLI(人—boss 一次性命令面)`cli.mjs` + `dispatch`
+
+boss 本身无对话框;人通过 `boss <verb>` 一次性命令触发机械动作(讨论留在交互式 pi 会话)。
+机器本地 shim `C:\Users\Administrator\bin\boss.cmd` → `node D:/code/mianyang/flow-engine/cli.mjs %*`(shim 不入库)。
+
+```bash
+cd D:/code/mianyang/flow-engine
+node cli.mjs status                                     # 只读:非 Done 票 + 子状态
+node cli.mjs dispatch [--dry-run] [--only 票] [--assign 名]   # 挑票→分支→worktree→指派→In Progress,随后跑一轮
+node cli.mjs asks                                       # 列卡片(#id)
+node cli.mjs ok 1 / skip 1                              # 批准/跳过卡片(ok 立即执行)
+node cli.mjs comment YPJ-656 "spec 通过"                # 票面评论 = 信号入口
+node cli.mjs run [--dry-run]                            # 跑一轮完整循环
+node --test flow-engine/*.test.mjs
+```
+
+`dispatch` 挑票真值表(§2):`To Do` + 未 `blocked` + `blockedBy` 空 + 无分支/无 worktree + WIP 余量
+(`agent.maxSessions`);排序 `boardOrder` 升序(null 沉底,与前端一致),同序按票号。执行五步固定:
+`tracker.createBranch`(`yz items branch`,票面 gitRefs 不断链)→ `vcs.fetchBranch` → `vcs.worktreeAdd`
+→ 可选 `assign` → `setStatusByName(In Progress)`;幂等键 `dispatch:<票>`。**只能由 CLI 触发**,不进
+`policy.auto`(否则每轮自动挑票)。口径见 `D:/obsidian/projects/mianyang/flow-engine-S8-boss-cli.md`。
