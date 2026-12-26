@@ -84,8 +84,9 @@ node --test flow-engine/*.test.mjs
 ```
 
 模块：`judge.mjs`（§4 子状态纯函数）、`policy.mjs`（auto/ask/never，缺省 ask）、
-`state.mjs`（幂等键/airborne/threads/signals/台账）、`adapters/`（tracker-yz、vcs-github、
-runner-qa、agent-pi、notify-slack）。口径见 `D:/obsidian/projects/mianyang/flow-engine-S3-skeleton.md`。
+`state.mjs`（幂等键/airborne/threads/signals/台账）、`pidlock.mjs`（进程身份判活，boss.lock/state 锁/守护器共用）、
+`filelock.mjs`（state 读改写并发锁 `<stateFile>.lock`，boss 轮与 CLI 同协议，MIANYANG-52）、`adapters/`（tracker-yz、vcs-github、
+runner-qa、agent-pi、notify-slack）。口径见 `D:/obsidian/projects/mianyang/flow-engine-S3-skeleton.md`（§5.1）。
 
 ## S4 auto 动作 `actions/`
 
