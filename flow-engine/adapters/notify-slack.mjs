@@ -25,6 +25,8 @@ export function createNotifier(cfg, deps = {}) {
   function loadTokens() {
     if (tokensLoaded) return tokens;
     tokensLoaded = true;
+    // MIANYANG-48:测试进程护栏 —— 测试环境不读真实凭据
+    if (process.env.FLOW_ENGINE_TEST) return (tokens = null);
     const file = notifyCfg.tokenFile ? expandHome(notifyCfg.tokenFile) : null;
     if (!file) return (tokens = null);
     try {
@@ -39,6 +41,8 @@ export function createNotifier(cfg, deps = {}) {
   function loadWebhook() {
     if (webhookLoaded) return webhookUrl;
     webhookLoaded = true;
+    // MIANYANG-48:测试进程护栏
+    if (process.env.FLOW_ENGINE_TEST) return (webhookUrl = null);
     const file = notifyCfg.webhookFile ? expandHome(notifyCfg.webhookFile) : null;
     if (!file) return (webhookUrl = null);
     try {

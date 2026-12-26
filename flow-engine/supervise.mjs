@@ -339,6 +339,11 @@ async function probeQueue(probe) {
 }
 
 async function sendSlack(webhookFile, text, log) {
+  // MIANYANG-48:测试进程护栏 —— 测试环境一律不发网络,防夹具误触生产告警
+  if (process.env.FLOW_ENGINE_TEST) {
+    log("slack skipped:FLOW_ENGINE_TEST=1(测试护栏)");
+    return false;
+  }
   if (!webhookFile || !existsSync(webhookFile)) {
     log("slack skipped:webhook 文件不存在");
     return false;

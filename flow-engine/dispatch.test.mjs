@@ -1,6 +1,9 @@
 // MIANYANG-33(spec flow-engine-S8-boss-cli.md §2/§4):dispatch 真值表 + CLI 解析 + 幂等。
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { dispatchTicket, selectDispatchCandidate, sortByBoard, worktreePathFor } from "./actions/dispatch.mjs";
 import { parseBossArgs } from "./cli.mjs";
 import { emptyState, isDone } from "./state.mjs";
@@ -24,7 +27,8 @@ const ctxOf = (extras = {}) => ({
   state: emptyState(),
   log: () => {},
   saveState: () => {},
-  ledgerFile: "nul",
+  // MIANYANG-48:Windows 上 Node 写 "nul" 会真生成文件残留,改用 tmpdir 一次性丢弃
+  ledgerFile: mkdtempSync(path.join(tmpdir(), "flow-disp-")) + path.sep + "ignored.jsonl",
   now: Date.now(),
   adapters: { vcs: vcs(), tracker: {} },
   ...extras,
