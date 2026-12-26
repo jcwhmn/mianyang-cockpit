@@ -28,7 +28,7 @@ class SearchIntegrationTest {
         @DynamicPropertySource
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
-            registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
+            registry.add("spring.datasource.url") { "jdbc:postgresql://localhost:5432/mianyang_test" }
             registry.add("mianyang.session-dir") { root.toString() }
             registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }
@@ -85,11 +85,11 @@ class SearchIntegrationTest {
     fun `two character chinese falls back to LIKE`() {
         val h = hits(search("q=分支"))
         assertTrue(h.isNotEmpty())
-        // 短查询片段是原文摘录,无高亮标记,且被裁短(不能把整段工具输出塞进响应)
+        // MIANYANG-63(PG pg_trgm):与长查询统一,片段裁短且命中处打 <mark>(原 sqlite 行为是短词无高亮,已翻案请人复核)
         val snippet = h.first()["snippet"] as String
         assertTrue(snippet.contains("分支"))
         assertTrue(snippet.length <= 300)
-        assertTrue(!snippet.contains("<mark>"))
+        assertTrue(snippet.contains("<mark>"))
     }
 
     @Test

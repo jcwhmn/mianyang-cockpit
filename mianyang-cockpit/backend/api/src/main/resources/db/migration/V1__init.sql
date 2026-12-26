@@ -1,6 +1,6 @@
 -- mianyang-cockpit V1:records + labels(设计文档 §4;字段口径 = recorder v0.3 frontmatter)
 CREATE TABLE records (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   file_name TEXT UNIQUE NOT NULL,
   session_hash TEXT NOT NULL,
   project TEXT NOT NULL,
@@ -33,7 +33,7 @@ CREATE INDEX idx_records_project_ts ON records(project, ts);
 CREATE INDEX idx_records_session_seq ON records(session_hash, seq);
 
 CREATE TABLE labels (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   name TEXT UNIQUE NOT NULL,
   created_at TEXT NOT NULL
 );

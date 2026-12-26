@@ -43,7 +43,10 @@ class RecordRepository(private val jdbc: JdbcTemplate) {
             r.thinkingLevel, r.toolName, r.toolCallId, r.isError?.let { if (it) 1 else 0 }, r.images, r.chars,
             r.contentHash, r.extraJson, r.body, ticket, blobId,
         )
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long::class.java)!!
+        // PG 无 last_insert_rowid;file_name UNIQUE,回查即可
+        return jdbc.queryForObject(
+            "SELECT id FROM records WHERE file_name = ?", Long::class.java, r.fileName,
+        )!!
     }
 
     fun hasSysContentHash(sessionHash: String, contentHash: String): Boolean =

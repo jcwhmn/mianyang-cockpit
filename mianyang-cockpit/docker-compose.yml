@@ -8,7 +8,9 @@ services:
     ports:
       - "8090:8090"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:sqlite:/data/mianyang/mianyang.db
+      SPRING_DATASOURCE_URL: jdbc:postgresql://host.docker.internal:5432/mianyang
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
       MIANYANG_SESSION_DIR: /sessions
       MIANYANG_FLOW_DIR: /data/mianyang/flow
       MIANYANG_QA_INDEX_FILE: /qa-runs/index.jsonl
