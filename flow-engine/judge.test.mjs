@@ -115,7 +115,9 @@ test("J6:QA 排队 + 最新留痕 env=true → env-fault", () => {
 
 test("J7:Manual Test 待分诊/通过/已准备", () => {
   const triage = judge(base([ticket({ status: "Manual Test" })]));
-  assert.deepEqual(substates(triage), ["mt-triage"]);
+  // MIANYANG-16:刚进 Manual Test 同时出「呼叫用户」(Slack + 本机 toast)
+  assert.deepEqual(substates(triage), ["mt-triage", "mt-notify"]);
+  assert.equal(triage.find((x) => x.substate === "mt-notify").key, "mt-notice:YPJ-1:nosha");
   const pass = judge(base([ticket({ status: "Manual Test", comments: [{ body: "通过" }] })]));
   assert.deepEqual(substates(pass), ["mt-pass", "mt-clean"]);
   const ready = judge(base([ticket({ status: "Manual Test", comments: [{ body: "已准备" }] })]));

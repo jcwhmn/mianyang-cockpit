@@ -12,6 +12,7 @@ import { wakeDev } from "./wake-dev.mjs";
 import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
+import { notifyManualTest } from "./mt-notice.mjs";
 import { restartQa } from "./restart-qa.mjs";
 import { qaRun } from "./qa-run.mjs";
 
@@ -29,6 +30,7 @@ const ACTION_MAP = {
   "mt-clean": wakeMt,
   dispatch,
   alert: sendAlert,
+  "mt-notice": notifyManualTest,
   "restart-qa": restartQa,
   "qa-run": qaRun,
 };
@@ -74,6 +76,9 @@ export function revertForFinding(finding, cfg = {}) {
       return `结束 mt-${ticket} 会话`;
     case "mt-clean":
       return `重跑 mt-${ticket} 清理段`;
+    case "mt-notice":
+      // MIANYANG-16:纯通知,无副作用可回退;下轮按幂等键重发
+      return "无需回退(纯通知)";
     case "spec-card":
       // MIANYANG-38:有显式 revert,tier 不再被降 never
       return `yz items move ${ticket} "${stages.wip ?? "In Progress"}"(spec 打回重写)`;

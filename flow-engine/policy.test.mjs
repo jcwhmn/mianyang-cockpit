@@ -41,12 +41,12 @@ test("P4:executable auto 直接做/ask 需同意/never 永不做", () => {
 test("P9 MIANYANG-49:policy 里声明的动作必须有实现(否则卡片是假按钮)或明确是提示型", async () => {
   const { loadConfig } = await import("./main.mjs");
   const cfg = loadConfig(new URL("./project.yangzhou.yaml", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
-  const impl = ["close-chain", "create-pr", "worktree-clean", "fallback-done", "wake-dev", "mt-prep-request", "mt-clean", "dispatch", "alert", "cross-line-status", "mt-exec", "mt-reback", "restart-qa", "qa-run"];
+  const impl = ["close-chain", "create-pr", "worktree-clean", "fallback-done", "wake-dev", "mt-prep-request", "mt-clean", "dispatch", "alert", "cross-line-status", "mt-exec", "mt-reback", "mt-notice", "restart-qa", "qa-run"];
   const hintOnly = ["spec-card"]; // undo 空 → 升 never,只作提示
   const bad = [...cfg.policy.auto, ...cfg.policy.ask].filter((a) => !impl.includes(a) && !hintOnly.includes(a));
   assert.deepEqual(bad, [], `policy 声明但无实现:${bad.join(", ")}`);
   // 幽灵条目:声明了但 judge/signals 从不产出的动作没有意义
-  const emitted = ["close-chain", "create-pr", "worktree-clean", "fallback-done", "wake-dev", "mt-prep-request", "mt-clean", "mt-exec", "mt-reback", "rerun-ci", "cross-line-status", "spec-card", "proposal", "digest", "schedule-proposal", "report-wip", "nudge", "observe-ci", "qa-run", "restart-qa", "notify-behind", "pr-closed-card", "alert-env", "merge-pr", "dispatch", "alert"];
+  const emitted = ["close-chain", "create-pr", "worktree-clean", "fallback-done", "wake-dev", "mt-prep-request", "mt-clean", "mt-exec", "mt-reback", "mt-notice", "rerun-ci", "cross-line-status", "spec-card", "proposal", "digest", "schedule-proposal", "report-wip", "nudge", "observe-ci", "qa-run", "restart-qa", "notify-behind", "pr-closed-card", "alert-env", "merge-pr", "dispatch", "alert"];
   // never 档是安全锁:允许声明「将来可能出现、永不自动」的动作(如 delete-data),不参与幽灵判定
   const ghosts = [...cfg.policy.auto, ...cfg.policy.ask].filter((a) => !emitted.includes(a));
   assert.deepEqual(ghosts, [], `policy 幽灵条目:${ghosts.join(", ")}`);

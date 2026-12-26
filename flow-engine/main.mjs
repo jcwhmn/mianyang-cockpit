@@ -18,6 +18,7 @@ import { createRunner } from "./adapters/runner-qa.mjs";
 import { syncRecords } from "./record.mjs";
 import { createAgent } from "./adapters/agent-pi.mjs";
 import { createNotifier } from "./adapters/notify-slack.mjs";
+import { createToastNotifier } from "./adapters/notify-toast.mjs";
 import { consumeSignals } from "./signals.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,7 @@ export function createLiveAdapters(cfg) {
     runner: createRunner(cfg),
     agent: createAgent(cfg),
     notifier: createNotifier(cfg),
+    toast: createToastNotifier(cfg),
   };
 }
 
