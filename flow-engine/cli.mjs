@@ -7,6 +7,7 @@ import { buildSnapshot, createLiveAdapters, formatFindings, loadConfig, resolveL
 import { judge } from "./judge.mjs";
 import { decorate } from "./policy.mjs";
 import { clearFailure, loadState, saveState } from "./state.mjs";
+import { withStateLock } from "./filelock.mjs";
 import { dispatch } from "./actions/dispatch.mjs";
 import { executeApprovedAsks } from "./actions/index.mjs";
 
@@ -87,7 +88,12 @@ async function verbStatus(cfg, adapters, opts, log) {
   return finish("status", { ok: true, tickets: snapshot.tickets.length, findings: findings.length, failed: failed.map(([key]) => key) });
 }
 
+/** MIANYANG-52:读改写全程持 state 锁(S3 §5.1),与 boss 常驻同一协议。 */
 async function verbDispatch(cfg, adapters, opts, log) {
+  return withStateLock(resolveStateFile(cfg), () => verbDispatchLocked(cfg, adapters, opts, log));
+}
+
+async function verbDispatchLocked(cfg, adapters, opts, log) {
   const state = loadState(resolveStateFile(cfg));
   const ctx = makeCtx({ cfg, adapters, state, log, opts });
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, state });
@@ -119,6 +125,11 @@ async function verbDecide(cfg, verb, ids) {
     line("用法: boss ok|skip <id> [<id>...]");
     return 2;
   }
+  return withStateLock(resolveStateFile(cfg), () => verbDecideLocked(cfg, verb, ids));
+}
+
+async function verbDecideLocked(cfg, verb, ids) {
+  if (!ids.length) return 2;
   const state = loadState(resolveStateFile(cfg));
   const all = Object.values(state.asks ?? {});
   const changed = [];
@@ -157,6 +168,11 @@ async function verbReset(cfg, keys) {
     line("用法: boss reset <key> [<key>...](key 见 boss status 的「失败」段)");
     return 2;
   }
+  return withStateLock(resolveStateFile(cfg), () => verbResetLocked(cfg, keys));
+}
+
+async function verbResetLocked(cfg, keys) {
+  if (!keys.length) return 2;
   const stateFile = resolveStateFile(cfg);
   const state = loadState(stateFile);
   const done = [];
@@ -211,8 +227,12 @@ async function main() {
     case "reset":
       return verbReset(cfg, opts.args);
     case "run": {
-      const state = loadState(resolveStateFile(cfg));
-      await runOnce({ cfg, adapters, opts: { dryRun: opts.dryRun }, state, log });
+      const stateFile = resolveStateFile(cfg);
+      // MIANYANG-52:run 从盘加载并整份覆盖,必须持锁
+      await withStateLock(stateFile, async () => {
+        const state = loadState(stateFile);
+        await runOnce({ cfg, adapters, opts: { dryRun: opts.dryRun }, state, log });
+      });
       return finish("run", { ok: true, dryRun: Boolean(opts.dryRun) });
     }
     default: {

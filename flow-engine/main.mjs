@@ -3,7 +3,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseYamlSubset, readLockInfo, checkLockOwner } from "./supervise.mjs";
+import { parseYamlSubset } from "./supervise.mjs";
+import { checkLockOwner, readLockInfo } from "./pidlock.mjs";
+import { withStateLock } from "./filelock.mjs";
 import { judge } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
 import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
@@ -326,7 +328,14 @@ function writeCycle(cycleFile, record, log) {
   }
 }
 
-async function runRound({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state, startedMs = Date.now() }) {
+/** MIANYANG-52(S3 §5.1):从盘加载的读改写全程持 <stateFile>.lock;调用方传入 state(dispatch 复用)时锁归调用方。 */
+async function runRound(args) {
+  const stateFile = resolveStateFile(args.cfg);
+  if (args.opts?.dryRun || args.state) return runRoundUnlocked(args);
+  return withStateLock(stateFile, () => runRoundUnlocked(args));
+}
+
+async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), log = console.log, state, startedMs = Date.now() }) {
   const stateFile = resolveStateFile(cfg);
   const ledgerFile = resolveLedgerFile(cfg, stateFile);
   const cycleFile = resolveCycleFile(cfg, stateFile);
