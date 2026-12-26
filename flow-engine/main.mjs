@@ -112,10 +112,23 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const verifyName = stages.verify ?? "QA";
 
   // MIANYANG-53:yz 挂/令牌失效不能把整轮打断(否则只剩 phase=error,没人知道是「采集瞎了」)
-  const all = (await tryCall(() => tracker.listTickets(), warnings, "tracker.listTickets")) ?? [];
-  // MIANYANG-34:看板口径 = onBoard ∨ active sprint 成员(与前端 YPJ-285 一致);只用来剔 backlog 的 To Do。
+  // MIANYANG-70:五个顶层采集互不依赖,并发跑(各自失败仍各自进 warnings)
+  const [allR, sprintsR, prsR, worktreesR, remoteBranchesR, qaR] = await Promise.allSettled([
+    (async () => tracker.listTickets())(),
+    (async () => tracker.listSprints())(),
+    (async () => vcs.listPrs())(),
+    (async () => vcs.listWorktrees())(),
+    (async () => vcs.listRemoteBranches())(),
+    (async () => runner.snapshot(now))(),
+  ]);
+  const settle = (r, label, fallback) => {
+    if (r.status === "fulfilled") return r.value ?? fallback;
+    warnings.push(`${label}: ${r.reason?.message ?? r.reason}`);
+    return fallback;
+  };
+  const all = settle(allR, "tracker.listTickets", []) ?? [];
   const activeSprints = new Set(
-    ((await tryCall(() => tracker.listSprints(), warnings, "tracker.listSprints")) ?? [])
+    (settle(sprintsR, "tracker.listSprints", []) ?? [])
       .filter((g) => String(g.status ?? g.state ?? "") === "active")
       .map((g) => g.groupId),
   );
@@ -125,13 +138,11 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const wipCount = nonDone.filter((t) => t.status === wipName).length;
   const queueNonEmpty = nonDone.some((t) => t.status === verifyName);
 
-  const prs = (await tryCall(() => vcs.listPrs(), warnings, "vcs.listPrs")) ?? [];
-  const worktrees = (await tryCall(() => vcs.listWorktrees(), warnings, "vcs.listWorktrees")) ?? [];
-  const remoteBranches = (await tryCall(() => vcs.listRemoteBranches(), warnings, "vcs.listRemoteBranches")) ?? [];
+  const prs = settle(prsR, "vcs.listPrs", []) ?? [];
+  const worktrees = settle(worktreesR, "vcs.listWorktrees", []) ?? [];
+  const remoteBranches = settle(remoteBranchesR, "vcs.listRemoteBranches", []) ?? [];
   const remoteSet = new Set(remoteBranches.map((b) => b.branch));
-  const qa = (await tryCall(() => runner.snapshot(now), warnings, "runner.snapshot")) ?? {
-    lockAlive: false, lastActivityMs: 0, idleCount: 0, stale: false, latestByTicket: {},
-  };
+  const qa = settle(qaR, "runner.snapshot", { lockAlive: false, lastActivityMs: 0, idleCount: 0, stale: false, latestByTicket: {} });
 
   const targets = [];
   const seen = new Set();
@@ -155,7 +166,9 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   }
 
   const tickets = [];
-  for (const item of targets) {
+  // MIANYANG-70:逐票 enrichment 并发化,限并发 4(每票内部仍串行:detail→comments→files);失败照进 warnings
+  const LIMIT = 4;
+  const enrich = async (item) => {
     const detail = (await tryCall(() => tracker.getItem(item.itemId), warnings, `tracker.getItem ${item.number}`)) ?? {};
     const merged = { ...item, ...detail };
     const gitRefs = merged.gitRefs ?? [];
@@ -209,6 +222,9 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       branchExists,
       headSha: pr?.headSha ?? null,
     });
+  };
+  for (let i = 0; i < targets.length; i += LIMIT) {
+    await Promise.allSettled(targets.slice(i, i + LIMIT).map((t) => enrich(t)));
   }
 
   const sup = cfg.automation?.supervise ?? {};
