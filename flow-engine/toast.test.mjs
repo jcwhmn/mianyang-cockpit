@@ -119,6 +119,13 @@ test("16-action:slack 与 toast 并发各一条,内容含票号+标题+手测位
   assert.equal(env.sent.toast.length, 1);
 });
 
+test("16-action:通道自报 ok:false(disabled)不算发出 —— toast 关 + Slack 挂 必须抛错重试", async () => {
+  const env = setup({ slackOk: false });
+  env.adapters.toast.send = async () => ({ ok: false, via: "disabled" });
+  await assert.rejects(notifyManualTest(env.ctx(finding, ticket)), /全部失败/);
+  assert.equal(env.sent.slack.length, 0);
+});
+
 test("16-action:一边挂另一边照发;两路全挂 → state.failed(下轮重试);无适配器只记台账", async () => {
   const half = setup({ toastOk: false });
   const r = await notifyManualTest(half.ctx(finding, ticket));

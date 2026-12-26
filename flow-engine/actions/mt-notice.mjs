@@ -42,11 +42,18 @@ export async function notifyManualTest(ctx) {
         return { result: "no-notifier", revert: "无需回退(纯通知)" };
       }
       const settled = await Promise.allSettled(routes.map(([, p]) => p));
-      const failed = settled.map((r, i) => (r.status === "rejected" ? `${routes[i][0]}:${r.reason?.message ?? r.reason}` : null)).filter(Boolean);
+      // 通道自报 ok:false(非 windows / enabled:false / 测试进程)不算发出,否则挡住「全挂」判定 = 哑巴失败
+      const failed = settled
+        .map((r, i) => {
+          if (r.status === "rejected") return `${routes[i][0]}:${r.reason?.message ?? r.reason}`;
+          if (r.value?.ok === false) return `${routes[i][0]}:${r.value.via ?? "disabled"}`;
+          return null;
+        })
+        .filter(Boolean);
       if (failed.length) ctx.log?.(`[warn] mt-notice ${ticket.number} 部分发送失败:${failed.join(" / ")}`);
       // 至少一路到了算发出;两路全挂才抛错落 state.failed(下轮重试)
       if (failed.length === routes.length) throw new Error(`手测呼叫全部失败:${failed.join(" / ")}`);
-      const via = routes.map(([name], i) => (settled[i].status === "fulfilled" ? name : null)).filter(Boolean).join("+");
+      const via = routes.map(([name], i) => (settled[i].status === "fulfilled" && settled[i].value?.ok !== false ? name : null)).filter(Boolean).join("+");
       return { result: `notified ${via}`, revert: "无需回退(纯通知)" };
     },
   });
