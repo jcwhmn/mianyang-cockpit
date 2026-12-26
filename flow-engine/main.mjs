@@ -11,6 +11,7 @@ import { decorate, validatePolicy } from "./policy.mjs";
 import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
+import { DEFAULT_MAX_RESPAWNS, DEFAULT_STALL_MINUTES, watchSessions } from "./actions/session-watch.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
@@ -375,7 +376,15 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   };
   const signals = await consumeSignals(ctx);
   const wakeFindings = planWakeFindings({ snapshot, state: st });
-  const woke = capWakeFindings([...findings, ...wakeFindings], cfg.agent?.maxSessions ?? 2);
+  // MIANYANG-42(S7 §2.6):会话存活看护,dry-run 纯计算不改 state
+  const watchFindings = watchSessions({
+    state: st,
+    now,
+    stallMinutes: cfg.agent?.stallMinutes ?? DEFAULT_STALL_MINUTES,
+    maxRespawns: cfg.agent?.maxRespawns ?? DEFAULT_MAX_RESPAWNS,
+    mutate: !opts.dryRun,
+  });
+  const woke = capWakeFindings([...findings, ...wakeFindings, ...watchFindings], cfg.agent?.maxSessions ?? 2);
   if (woke.dropped.length) {
     log(`[wake] 本轮并发上限 maxSessions=${cfg.agent?.maxSessions ?? 2},暂缓 ${woke.dropped.length} 条(下轮再起):${woke.dropped.map((f) => f.ticket).join(",")}`);
   }

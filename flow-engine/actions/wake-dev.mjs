@@ -1,6 +1,7 @@
 // MIANYANG-27(spec flow-engine-S7-dev-session.md):wake-dev —— 一次性 pi 会话(--session-id dev-<票>,cwd=worktree)。
 import { isDone, specKey, wakeDevKey } from "../state.mjs";
 import { runStep } from "./step.mjs";
+import { recordSession } from "./session-watch.mjs";
 
 const STAGE_BOUNDARY = {
   "spec-draft": "只写 spec,不写实现;写完 commit spec 并退出",
@@ -80,13 +81,16 @@ export async function wakeDev(ctx) {
   if (!agent?.spawnSession) throw new Error("wake-dev: 缺 agent 适配器");
   const prefix = ctx.cfg?.agent?.devSessionPrefix ?? "dev-";
   const sessionId = `${prefix}${ticket.number}`;
-  const prompt = buildStagePrompt(ctx.cfg, {
-    ticket: ticket.number,
-    stage,
-    round,
-    feedback: finding.feedback ?? sig?.feedback ?? "",
-    detail: finding.detail ?? "",
-  });
+  const prompt =
+    buildStagePrompt(ctx.cfg, {
+      ticket: ticket.number,
+      stage,
+      round,
+      feedback: finding.feedback ?? sig?.feedback ?? "",
+      detail: finding.detail ?? "",
+    }) +
+    // MIANYANG-42:重派要带上下文 —— 盘上已有未提交实现,接着做别重写
+    (finding.redeploy ? "\n注意:盘上已有未提交实现,接着做别重写" : "");
   const specStage = stage === "spec-draft" || stage === "revise-spec" || stage === "impl";
   const key = finding.fromNext || specStage
     ? wakeDevKey(ticket.number, stage, round)
@@ -102,6 +106,8 @@ export async function wakeDev(ctx) {
         const r = await agent.spawnSession({ sessionId, prompt, cwd });
         const pid = r?.pid;
         if (!pid) throw new Error(`${sessionId} spawn 未返回 pid`); // MIANYANG-37:「没起来」不许记 done
+        // MIANYANG-42:pid 台账(S7 §2.6),供 session-watch 每轮判活/重派
+        recordSession(ctx.state, { sessionId, pid, ticket: ticket.number, stage, cwd, action: "wake-dev" });
         return {
           result: `spawned ${sessionId} ${stage} pid=${pid}`,
           revert: `结束 ${sessionId} 会话(pid=${pid})`,

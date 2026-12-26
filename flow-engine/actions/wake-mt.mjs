@@ -1,6 +1,7 @@
 // MIANYANG-27(spec flow-engine-S7-dev-session.md):mt-<票> 手测准备/清理会话。
 import { mtCleanKey, mtPrepKey } from "../state.mjs";
 import { resolveTicketWorktree } from "./wake-dev.mjs";
+import { recordSession } from "./session-watch.mjs";
 import { runStep } from "./step.mjs";
 
 export function buildMtPrompt(cfg = {}, { ticket, stage = "prep" } = {}) {
@@ -39,6 +40,11 @@ export async function wakeMt(ctx) {
     run: async () => {
       const r = await agent.spawnSession({ sessionId, prompt, cwd });
       const pid = r?.pid ?? "-";
+      // MIANYANG-42:mt 会话同进 pid 台账(S7 §2.6)
+      recordSession(ctx.state, {
+        sessionId, pid: Number(pid), ticket: ticket.number, stage, cwd,
+        action: finding.action ?? "mt-prep-request",
+      });
       return {
         result: `spawned ${sessionId} ${stage} pid=${pid}`,
         revert: stage === "clean" ? `重跑 ${sessionId} 清理段` : `结束 ${sessionId} 会话(pid=${pid})`,
