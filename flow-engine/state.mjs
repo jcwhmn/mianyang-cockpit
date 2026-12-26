@@ -64,6 +64,8 @@ export const wakeDevKey = (ticket, stage, round = 1) => `wake-dev:${ticket}:${st
 export const mtPrepKey = (ticket) => `mt-prep:${ticket}`;
 export const mtCleanKey = (ticket) => `mt-clean:${ticket}`;
 export const mtExecKey = (ticket, sha) => `mt-exec:${ticket}:${sha}`;
+// MIANYANG-16:手测呼叫 —— 同票同 sha 只呼一次,rework 出新 commit 再呼。
+export const mtNoticeKey = (ticket, sha) => `mt-notice:${ticket}:${sha}`;
 export const mtRebackKey = (ticket, sha) => `mt-reback:${ticket}:${sha}`;
 export const dispatchKey = (ticket) => `dispatch:${ticket}`;
 export const fallbackDoneKey = (ticket, prSha) => `fallback-done:${ticket}:${prSha}`;
