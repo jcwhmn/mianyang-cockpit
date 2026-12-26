@@ -36,11 +36,11 @@ test("MIANYANG-64:仅 judge 声明(无 policy 项)→ 不拒启,unimplementedAct
   ];
   const fs = judge({ tickets, prs: [], wipCount: 1, wipLimit: 2, queueNonEmpty: true, now: 1766000000000, stages: { todo: "To Do", wip: "In Progress", verify: "QA", manual: "Manual Test", review: "In Review", done: "Done" } });
   const declared = judgeDeclaredActions();
-  assert.ok(declared.includes("qa-run"), "qa-run 应被登记为 judge 声明");
-  assert.ok(fs.some((f) => f.action === "qa-run"));
-  const r = unimplementedActions(BASE_POLICY, declared);
+  assert.ok(declared.length > 0, "judge 至少声明过一个动作");
+  // 用注入的幽灵动作断言,不绑定具体哪个动作尚未实现(66 合入后 qa-run 已有实现)
+  const r = unimplementedActions(BASE_POLICY, [...declared, "ghost-action"]);
   assert.equal(r.auto.length, 0);
-  assert.ok(r.judgeOnly.includes("qa-run"), "qa-run 无实现且不在 policy → judgeOnly");
+  assert.ok(r.judgeOnly.includes("ghost-action"), "ghost-action 无实现且不在 policy → judgeOnly");
   assert.ok(r.judgeOnly.every((a) => !BASE_POLICY.auto.includes(a) && !BASE_POLICY.ask.includes(a)));
 });
 
