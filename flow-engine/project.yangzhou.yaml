@@ -63,7 +63,7 @@ policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
   # 只列有实现的动作(MIANYANG-49):无 ACTION_MAP 实现的不要写进来 —— 否则卡片是假按钮
   auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean, alert]   # alert:MIANYANG-53 全局告警(空转/降级/0票/失败)
-  ask: [fallback-done, mt-prep-request, spec-card]
+  ask: [fallback-done, mt-prep-request, spec-card, cross-line-status]   # cross-line-status:MIANYANG-46 Done 回灌复核
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
   askTimeoutHours: 4                   # 卡片超时提醒一次,永不自动执行
