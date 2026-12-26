@@ -30,7 +30,15 @@ const DEFAULT_STAGES = {
 };
 
 function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null }) {
+  // MIANYANG-64:judge 声明过的动作登记到模块级集合,供启动/每轮自检比对 ACTION_MAP(不写就会静默 no-impl)
+  if (action) DECLARED_JUDGE_ACTIONS.add(action);
   return { scope, ticket, substate, priority, owner, action, key, detail, revert, tier: null };
+}
+
+// 声明是静态的,随 judge() 调用只增不减;暴露只读视图
+const DECLARED_JUDGE_ACTIONS = new Set();
+export function judgeDeclaredActions() {
+  return [...DECLARED_JUDGE_ACTIONS];
 }
 
 const bodyOf = (c) => String(c?.body ?? "");

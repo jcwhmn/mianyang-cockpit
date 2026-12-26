@@ -13,6 +13,8 @@ import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
 import { proposeAssignment, sendDigest, sendNudge, sendMergeReminder } from "./notify-cards.mjs";
+import { restartQa } from "./restart-qa.mjs";
+import { qaRun } from "./qa-run.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -32,9 +34,22 @@ const ACTION_MAP = {
   digest: sendDigest,
   nudge: sendNudge,
   "merge-reminder": sendMergeReminder,
+  "restart-qa": restartQa,
+  "qa-run": qaRun,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
+
+/** MIANYANG-64:自检 —— policy.auto ∪ ask ∪ judge 声明里无 ACTION_MAP 实现的动作,按档位分组。 */
+export function unimplementedActions(policy, declaredActions = []) {
+  const miss = (list) => [...new Set(list)].filter((a) => a && !ACTION_MAP[a]);
+  const not = (list) => (a) => !list.includes(a);
+  return {
+    auto: miss(policy.auto),
+    ask: miss(policy.ask).filter(not(policy.auto)),
+    judgeOnly: miss(declaredActions).filter(not(policy.auto)).filter(not(policy.ask)).filter(not(policy.never)),
+  };
+}
 
 function nextAskId(state) {
   return Math.max(0, ...Object.values(state.asks ?? {}).map((a) => Number(a.id) || 0)) + 1;
