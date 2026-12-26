@@ -2,6 +2,8 @@
 // MIANYANG-33(spec flow-engine-S8-boss-cli.md):boss CLI —— 人—boss 一次性命令面。
 // 每个 verb 跑完即退,输出人可读行 + 末行 JSON,退出码 0 成功 / 2 用法错 / 1 执行失败。
 import path from "node:path";
+import os from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildSnapshot, createLiveAdapters, formatFindings, loadConfig, resolveLedgerFile, resolveStateFile, runOnce } from "./main.mjs";
 import { judge } from "./judge.mjs";
@@ -25,12 +27,14 @@ const USAGE = `用法: boss <verb> [参数] [--config <yaml>]
   reset <key> [<key>...]                    清失败/airborne(reset 后原命令重跑即可)`;
 
 export function parseBossArgs(argv) {
-  const out = { verb: null, args: [], only: null, assign: null, dryRun: false, config: DEFAULT_CONFIG, text: [] };
+  const out = { verb: null, args: [], only: null, assign: null, dryRun: false, config: DEFAULT_CONFIG, text: [], quiet: false, fresh: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--config") out.config = argv[++i];
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--verbose") out.verbose = true;
+    else if (a === "--quiet") out.quiet = true; // MIANYANG-70:关进度提示
+    else if (a === "--fresh") out.fresh = true; // MIANYANG-70:绕过 status 快照缓存
     else if (a === "--only") out.only = argv[++i] ?? null;
     else if (a === "--assign") out.assign = argv[++i] ?? null;
     else if (a === "--help" || a === "-h") out.help = true;
@@ -68,7 +72,18 @@ const finish = (verb, payload, code = 0) => {
 
 async function verbStatus(cfg, adapters, opts, log) {
   const state = loadState(resolveStateFile(cfg));
-  const snapshot = await buildSnapshot({ cfg, ...adapters, opts: { only: null }, state });
+  // MIANYANG-70:stderr 进度行,每 5s 更新;stdout 只出结果不破坏脚本解析
+  const t0 = Date.now();
+  const tick = opts.quiet
+    ? null
+    : setInterval(() => { process.stderr.write(`采集中… ${Math.round((Date.now() - t0) / 1000)}s\n`); }, 5000);
+  let snapshot;
+  try {
+    snapshot = await statusSnapshot(cfg, adapters, opts);
+  } finally {
+    if (tick) clearInterval(tick);
+  }
+  process.stderr.write(`采集中… ${((Date.now() - t0) / 1000).toFixed(1)}s 完成\n`);
   const findings = decorate(judge(snapshot), cfg.policy);
   const text = formatFindings(snapshot, findings, { verbose: opts.verbose });
   if (text) log(text);
@@ -87,7 +102,28 @@ async function verbStatus(cfg, adapters, opts, log) {
   } else {
     line("失败(0)");
   }
-  return finish("status", { ok: true, tickets: snapshot.tickets.length, findings: findings.length, failed: failed.map(([key]) => key) });
+  return finish("status", { ok: true, tickets: snapshot.tickets.length, findings: findings.length, failed: failed.map(([key]) => key), cached: snapshot.__cached === true });
+}
+
+const CACHE_TTL_MS = 10 * 60_000; // MIANYANG-70:热跑 <2s = 10 分钟内复用上次快照(tmp 缓存,不碰运行态目录)
+const cacheFile = (cfg) => path.join(os.tmpdir(), `mianyang-status-cache-${cfg.project ?? "x"}.json`);
+
+export async function statusSnapshot(cfg, adapters, opts) {
+  const cache = cacheFile(cfg);
+  if (!opts.fresh) {
+    try {
+      const hit = JSON.parse(readFileSync(cache, "utf8"));
+      if (hit.at && Date.now() - Date.parse(hit.at) < CACHE_TTL_MS && hit.snapshot) {
+        return { ...hit.snapshot, __cached: true };
+      }
+    } catch {}
+  }
+  const state = loadState(resolveStateFile(cfg));
+  const snapshot = await buildSnapshot({ cfg, ...adapters, opts: { only: null }, state });
+  try {
+    writeFileSync(cache, JSON.stringify({ at: snapshot.now, snapshot }));
+  } catch {}
+  return snapshot;
 }
 
 /** MIANYANG-52:读改写全程持 state 锁(S3 §5.1),与 boss 常驻同一协议。 */

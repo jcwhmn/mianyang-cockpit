@@ -1,5 +1,5 @@
 // MIANYANG-27(spec flow-engine-S7-dev-session.md):wake-dev —— 一次性 pi 会话(--session-id dev-<票>,cwd=worktree)。
-import { isDone, specKey, wakeDevKey } from "../state.mjs";
+import { wakeDevKey } from "../state.mjs";
 import { runStep } from "./step.mjs";
 import { recordSession } from "./session-watch.mjs";
 
@@ -176,19 +176,7 @@ export async function wakeDev(ctx) {
   return res;
 }
 
-function specInfo(ticket, state) {
-  if (ticket.spec) return ticket.spec;
-  const files = ticket.branchFiles ?? [];
-  const round = Number(state?.signals?.[ticket.number]?.specRound ?? 1);
-  return {
-    round,
-    approved: state ? isDone(state, specKey(ticket.number, round)) : false,
-    hasSpecCommit: files.some((f) => String(f).startsWith("docs/spec/")),
-    hasImplCommit: files.some((f) => !/^docs\//.test(String(f)) && !/^\.scratch\//.test(String(f))),
-  };
-}
-
-/** 把 S6 的 state.signals[ticket].next 与「In Progress 缺 spec 且 worktree 已备」转成 wake-dev findings。 */
+/** 把 S6 的 state.signals[ticket].next 转成 wake-dev findings(MIANYANG-65:spec-draft 自动探测已收敛到 judge)。 */
 export function planWakeFindings({ snapshot, state } = {}) {
   const out = [];
   const seen = new Set();
@@ -220,28 +208,6 @@ export function planWakeFindings({ snapshot, state } = {}) {
       feedback: next.feedback ?? "",
       signalId: next.signalId ?? null,
       fromNext: true,
-    });
-  }
-  const wipName = snapshot?.stages?.wip ?? "In Progress";
-  for (const t of snapshot?.tickets ?? []) {
-    if (t.status !== wipName) continue;
-    if (nextTickets.has(t.number)) continue;
-    const spec = specInfo(t, state);
-    if (spec.hasSpecCommit || spec.hasImplCommit || spec.approved) continue;
-    if (!t.branch || !t.worktreeResidual) continue;
-    const round = Number(spec.round ?? 1);
-    add({
-      scope: "ticket",
-      ticket: t.number,
-      substate: "spec-draft",
-      priority: "P1",
-      owner: "developer",
-      action: "wake-dev",
-      key: wakeDevKey(t.number, "spec-draft", round),
-      detail: `In Progress 缺 spec,起草 v${round}`,
-      stage: "spec-draft",
-      round,
-      feedback: "",
     });
   }
   return out;

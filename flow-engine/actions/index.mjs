@@ -12,6 +12,8 @@ import { wakeDev } from "./wake-dev.mjs";
 import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
+import { proposeAssignment, sendDigest, sendNudge, sendMergeReminder } from "./notify-cards.mjs";
+import { notifyManualTest } from "./mt-notice.mjs";
 import { restartQa } from "./restart-qa.mjs";
 import { qaRun } from "./qa-run.mjs";
 import { escalateSession } from "./session-escalate.mjs";
@@ -30,6 +32,11 @@ const ACTION_MAP = {
   "mt-clean": wakeMt,
   dispatch,
   alert: sendAlert,
+  proposal: proposeAssignment,
+  digest: sendDigest,
+  nudge: sendNudge,
+  "merge-reminder": sendMergeReminder,
+  "mt-notice": notifyManualTest,
   "restart-qa": restartQa,
   "qa-run": qaRun,
   "session-escalate": escalateSession,
@@ -79,6 +86,9 @@ export function revertForFinding(finding, cfg = {}) {
     case "session-escalate":
       // MIANYANG-68:纯告警 + 票面说明,无副作用可回退
       return "无需回退(纯告警)";
+    case "mt-notice":
+      // MIANYANG-16:纯通知,无副作用可回退;下轮按幂等键重发
+      return "无需回退(纯通知)";
     case "spec-card":
       // MIANYANG-38:有显式 revert,tier 不再被降 never
       return `yz items move ${ticket} "${stages.wip ?? "In Progress"}"(spec 打回重写)`;
@@ -344,6 +354,7 @@ export async function executeApprovedAsks(ctx) {
 
 export async function executeActions(findings, ctx) {
   const policy = validatePolicy(ctx.cfg?.policy);
+  ctx.findings = findings; // MIANYANG-67:digest 等聚合动作要看同轮全部 finding
   const executed = [];
   const planned = [];
   for (const f of findings) {
