@@ -244,7 +244,7 @@ test("状态落盘:save/load 往返、原子写、损坏回落空态", () => {
   try {
     const file = path.join(dir, "x.state.json");
     assert.equal(stateFileFor("D:/x/supervise-boss.log"), "D:/x/supervise-boss.state.json");
-    const s = { restartTimes: [1000, 2000], spawnPid: 4321, spawnedAt: 1500, stallAlerted: true, limitAlerted: true, adoptedAt: 1600 };
+    const s = { restartTimes: [1000, 2000], spawnPid: 4321, spawnedAt: 1500, stallAlerted: true, limitAlerted: true, stallAlertedAt: 1700, limitAlertedAt: 1800, adoptedAt: 1600 };
     assert.equal(saveSuperviseState(file, s), true);
     const loaded = loadSuperviseState(file);
     assert.deepEqual(loaded, s);
@@ -260,6 +260,8 @@ test("状态落盘:save/load 往返、原子写、损坏回落空态", () => {
       spawnedAt: 0,
       stallAlerted: false,
       limitAlerted: false,
+      stallAlertedAt: 0,
+      limitAlertedAt: 0,
       adoptedAt: 0,
     });
   } finally {
@@ -417,6 +419,39 @@ test("MIANYANG-51:tick 用最近成功轮次判停滞,告警带连续失败与�
     assert.ok(stalled, "1 小时无成功轮次(只有 error 行)→ 停滞");
     assert.match(stalled, /连续失败 2 轮/);
     assert.match(stalled, /HTTP 401/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MIANYANG-54:停滞/超限告警每小时复报,不再只发一次", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "supervise-realert-"));
+  try {
+    const hb = path.join(dir, "cycle.jsonl");
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    writeFileSync(hb, `${JSON.stringify({ ts: old, phase: "done" })}\n`);
+    const lockFile = path.join(dir, "obj.lock");
+    writeFileSync(lockFile, JSON.stringify({ pid: 4321, startedAt: old, script: "/x/obj.mjs" }));
+    const cfg = {
+      name: "obj", script: "/x/obj.mjs", cwd: dir, lockFile, heartbeatFile: hb,
+      logFile: path.join(dir, "sup.log"), stateFile: path.join(dir, "sup.state.json"),
+      childLogFile: hb, webhookFile: path.join(dir, "missing-webhook.txt"),
+      dryRun: false, once: false, intervalMs: 1, staleMinutes: 15, maxRestartsPerHour: 1,
+      idleRounds: 3, idleMarker: "idle poll", queueProbe: null,
+    };
+    const deps = {
+      alive: () => true,
+      query: () => ({ pid: 4321, createdAtMs: Date.parse(old), commandLine: "node.exe /x/obj.mjs" }),
+    };
+    const logs = [];
+    const state = { restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: true, stallAlertedAt: Date.now() - 2 * 3_600_000, limitAlerted: false, adoptLogged: true, startedAt: Date.now(), adoptedAt: 0 };
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.ok(logs.some((l) => l.includes("ALERT 停滞")), "上次告警已超 1 小时 → 复报");
+    assert.ok(state.stallAlertedAt > Date.now() - 60_000, "复报时间戳已刷新");
+
+    logs.length = 0;
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.ok(!logs.some((l) => l.includes("ALERT 停滞")), "1 小时内不重发");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
