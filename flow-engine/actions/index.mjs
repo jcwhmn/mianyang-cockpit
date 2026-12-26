@@ -12,6 +12,8 @@ import { wakeDev } from "./wake-dev.mjs";
 import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
+import { restartQa } from "./restart-qa.mjs";
+import { qaRun } from "./qa-run.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -27,6 +29,8 @@ const ACTION_MAP = {
   "mt-clean": wakeMt,
   dispatch,
   alert: sendAlert,
+  "restart-qa": restartQa,
+  "qa-run": qaRun,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
