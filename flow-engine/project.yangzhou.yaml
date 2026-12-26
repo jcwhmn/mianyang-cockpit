@@ -13,7 +13,7 @@ vcs:
   mainBranch: main
   headPrefix: "feat/"                  # 用于从分支名反推票号
 automation:
-  qaScript: D:/code/yangzhou/script/qa-runner/main.mjs
+  qaScript: D:/code/mianyang/flow-engine/qa-runner/main.mjs
   qaCwd: D:/code/yangzhou-qa
   runsDir: D:/code/yangzhou-qa/.qa-runs
   serialPort: 8082
@@ -44,7 +44,7 @@ test:
   devApi: http://localhost:8081
   prodWeb: http://localhost:3000
   prodApi: http://localhost:8080
-  infraScript: D:/code/yangzhou/script/app-infra.ps1
+  infraScript: D:/code/mianyang/flow-engine/script/app-infra.ps1
 agent:
   bin: pi
   launcher: C:/Users/Administrator/.pi/agent/bin/pi-launcher.js   # Windows pi 是 .cmd shim,走 js 入口免 cmd 解析

@@ -1,6 +1,6 @@
 // MIANYANG-69(静默守卫,G13):静态扫描 spawn/execFile*/execSync/Start-Process,缺 windowsHide(或 -WindowStyle Hidden)即失败。
 // 用法:
-//   node script/check-silent.mjs [目录...]   # 缺省扫 flow-engine 全部 + ../../yangzhou/script/qa-runner(存在时);违例 → 退出 1
+//   node script/check-silent.mjs [目录...]   # 缺省扫 flow-engine 全部(mianyang 单一维护,不扫 yangzhou);违例 → 退出 1
 //   node script/check-silent.mjs --smoke     # 冒烟:dry-run --once 一轮期间采样可见窗口,>0 记 warning(不失败)
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

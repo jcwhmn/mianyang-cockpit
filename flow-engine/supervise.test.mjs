@@ -214,8 +214,8 @@ test("checkLockOwner:pid 存在 ∧ 启动时间 ∧ 命令行匹配", () => {
   assert.equal(checkLockOwner(lock, { query: () => { throw new Error("ps"); }, alive }).reason, "probe-error");
   // 旧锁只有 pid:用 expectedScript 匹配命令行
   const legacy = { pid: 1234, startedAtMs: 0, script: "" };
-  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/yangzhou/script/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe D:/code/yangzhou/script/qa-runner/main.mjs" }), alive }).alive, true);
-  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/yangzhou/script/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe C:/other/foo.mjs" }), alive }).alive, false);
+  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/mianyang/flow-engine/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe D:/code/mianyang/flow-engine/qa-runner/main.mjs" }), alive }).alive, true);
+  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/mianyang/flow-engine/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe C:/other/foo.mjs" }), alive }).alive, false);
 });
 
 test("checkLockOwner:真实 Windows 进程 —— pid 复用场景不得误判存活", () => {
