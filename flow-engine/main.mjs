@@ -203,11 +203,17 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     !qa.lockAlive || stale || (queueNonEmpty && (qa.idleCount ?? 0) >= idleRounds),
   );
 
+  // MIANYANG-45:dev 环境版本(best-effort,读不到置 null,不阻断)—— judge 拿它比对手测票 HEAD,cycle 摘要带陈旧度
+  const mtEnv = cfg.test?.devApi
+    ? (await tryCall(() => fetchVersion(cfg.test.devApi, opts.fetchImpl ?? fetch), warnings, "mtEnv /api/version")) ?? null
+    : null;
+
   return {
     project: cfg.project,
     now: new Date(now).toISOString(),
     stages,
     limits: cfg.limits ?? {},
+    mtEnv,
     wipLimit: cfg.agent?.maxSessions ?? null,
     wipCount,
     boardCount: boardNonDone.length,
@@ -471,6 +477,7 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
       approved,
       signals: { consumed: signals.consumed.length, planned: signals.planned.length },
       woken: { dev: devCount, mt: mtCount },
+      mtEnv: snapshot.mtEnv ?? null, // MIANYANG-45:dev 环境陈旧度进 cycle 摘要
       warnings: [...(snapshot.warnings ?? []), ...roundWarnings],
       ...(opts.logDetail === "full"
         ? { findingsDetail: findings.map((f) => ({ ticket: f.ticket ?? null, substate: f.substate, tier: f.tier, action: f.action ?? null, key: f.key ?? null })) }
@@ -482,6 +489,15 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** MIANYANG-45:读 dev 环境 /api/version → { commit }。任何异常抛给 tryCall 降级为 warning。 */
+export async function fetchVersion(devApi, fetchImpl = fetch) {
+  const res = await fetchImpl(`${String(devApi).replace(/\/$/, "")}/api/version`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`/api/version ${res.status}`);
+  const body = await res.json();
+  const commit = body?.commit ?? body?.version?.commit ?? null;
+  return { commit: commit ? String(commit) : null, raw: body };
+}
 
 /** MIANYANG-37:常驻进程写 lock(pid+身份),supervise --name boss 靠它判活;--once 不写。 */
 function writeBossLock(cfg) {

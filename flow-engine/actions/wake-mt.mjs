@@ -4,7 +4,8 @@ import { resolveTicketWorktree } from "./wake-dev.mjs";
 import { recordSession } from "./session-watch.mjs";
 import { runStep } from "./step.mjs";
 
-export function buildMtPrompt(cfg = {}, { ticket, stage = "prep" } = {}) {
+export function buildMtPrompt(cfg = {}, opts = {}) {
+  const { ticket, stage = "prep" } = opts;
   if (stage === "clean") {
     return `[${ticket}] 手测清理:清掉名称带 ${ticket} 的测试数据,回滚 server 到测试前状态,在票面写手测结论后退出。`;
   }
@@ -13,7 +14,14 @@ export function buildMtPrompt(cfg = {}, { ticket, stage = "prep" } = {}) {
   const server = test.infraScript
     ? `起 server(infraScript=${test.infraScript}${urls ? `,dev=${urls}` : ""})`
     : `起 server${urls ? `(${urls})` : ""}`;
-  return `[${ticket}] 手测准备:${server};造数据(数据命名带 ${ticket});出手测卡(票面 comment 含「已准备」)后退出。`;
+  // MIANYANG-45:环境准入 —— pin 到票分支 + 版本校验,不许测旧码(分支/sha 由 engine 注入,不靠会话自觉)
+  const pin = opts.branch
+    ? `worktree pin 到 origin/${opts.branch}(git fetch && git checkout --detach origin/${opts.branch})→ rebuild → up`
+    : server;
+  const verify = opts.devApi && opts.headSha
+    ? `;开工前必校验 curl ${opts.devApi}/api/version 的 commit == ${opts.headSha},不符=镜像旧:拒绝测试、票面 comment 报旧 sha 并提示 rebase/rebuild`
+    : "";
+  return `[${ticket}] 手测准备:${pin}${verify};造数据(数据命名带 ${ticket});出手测卡(票面 comment 含「已准备」,附实测 commit)后退出。`;
 }
 
 export async function wakeMt(ctx) {
@@ -30,7 +38,7 @@ export async function wakeMt(ctx) {
   if (!agent?.spawnSession) throw new Error("wake-mt: 缺 agent 适配器");
   const prefix = ctx.cfg?.agent?.mtSessionPrefix ?? "mt-";
   const sessionId = `${prefix}${ticket.number}`;
-  const prompt = buildMtPrompt(ctx.cfg, { ticket: ticket.number, stage });
+  const prompt = buildMtPrompt(ctx.cfg, { ticket: ticket.number, stage, branch: ticket.branch, headSha: ticket.headSha ?? ticket.pr?.headSha ?? null, devApi: ctx.cfg?.test?.devApi ?? null });
   const key = stage === "clean" ? mtCleanKey(ticket.number) : mtPrepKey(ticket.number);
   return runStep(ctx, {
     key,
