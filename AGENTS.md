@@ -1,18 +1,80 @@
-# mianyang 项目约定(加严全局 AGENTS.md,不放松)
+# mianyang 项目约定（加严全局 AGENTS.md，不放松）
 
-## 工作顺序:立票 → 文档 → 工作(2026-12-10 用户拍板)
+> 2026-12-27 重写。本文件 = 本仓 agent 的唯一规则入口。与全局 AGENTS.md 冲突时，**本文件更严则从严**；与本文件冲突的旧 handoff 快照一律无效。
 
-任何非琐碎改动(新功能、契约变更、性能返工)都按这个顺序走,不许跳步:
+## 0. 这是什么项目
 
-1. **立票**(yangzhou,项目 `MIANYANG`):标题一句话;description 必须多行分段 = 定位/来源 + 需求目标 + `- [ ]` 验收清单;必带 `estimateValue`+`estimateUnit`;`yz assign MIANYANG-N me` → `yz items move MIANYANG-N "In Progress"`;开工必须挂 sprint 并设预计起止。
-   例:`C:/Users/Administrator/bin/yz.cmd items show MIANYANG-12`。
-2. **文档**:动代码前先把口径写进权威文档(`D:/obsidian/projects/mianyang/`)。契约/API 形状 → `cockpit-设计文档.md` §3;架构边界 → `cockpit-架构文档.md` / ADR;流程门禁 → `cockpit-开发流程.md`。票里写的是「要什么」,文档写的是「形状是什么」——两者不一致时先改文档。
-3. **工作**:分支 `feat|fix/MIANYANG-N-slug` → PR → squash 合入。**不直接提交 main**。验证 = 测试绿 + 用 `D:/data/mianyang` 真实数据实测(带数字)。
+`mianyang` = 两部分：`flow-engine`（流水线引擎，Node/ESM，被 `boss` 值班员驱动）与 `mianyang-cockpit`（驾驶舱，Kotlin/Next）。GitHub 仓 `jcwhmn/mianyang-cockpit`，已在 yangzhou 项目 `MIANYANG` 挂载。
 
-收口:状态推 yangzhou + 更新 `.scratch/handoff/CURRENT.md`。
+**flow-engine 的目标与验收台账**（动代码前必读）：
+- `D:/obsidian/projects/mianyang/flow-engine-Vision.md` — 目的、五条原则、非目标、成功判据
+- `D:/obsidian/projects/mianyang/flow-engine-目标与验证.md` — G1–G17 目标、缺口映射、票清单、打勾台账
+- 使用手册（人看的）：`D:/obsidian/projects/mianyang/使用手册.md`
 
-## 口径覆盖点
+## 1. 五条硬约束（MUST）
 
-- 实测数字优于源码推断;说「慢/大」必须给出 MB、ms、条数。
-- `mianyang.db` 现为 rollback-journal(非 WAL):ingest 写入时外部读会被锁(实测 >3s)。改库文件状态先问人。
-- 测试:`GRADLE_USER_HOME=F:\repo\gradle`;`@SpringBootTest` 的 `mianyang.record-dir` 必须指向临时目录。
+1. **静默运行**：任何进程拉起的子进程一律 `windowsHide: true`；计划任务只能走 `script/stack-up-hidden.vbs`（`wscript //B`），禁止直接在计划任务里跑 `powershell`。**弹窗 = bug**。
+2. **不许哑巴失败**：新增 action 必须同时进 `ACTION_MAP`（`actions/index.mjs`）与 `policy`；失败必须落 `state.failed` + 通知/票面痕迹。引擎不允许「判出来但什么都不做」。
+3. **不可逆动作永不 auto**：`merge-pr` / `close-wontfix` / `delete-data` / `edit-workflow-doc` / `start-sprint` 保持 `never`；要动先问人。
+4. **不碰真实数据**：`D:/data/mianyang/**` 是运行态数据（状态、台账、日志）。开发只用临时目录；测试用 `mkdtemp`。改动运行态文件前先问人。
+5. **不重启线上进程**：boss（`main.mjs`）、两个 `supervise`、QA Runner 的启停归人/统筹。开发可以用 `--dry-run --once` 验证，**不许 kill 或重起**它们。
+
+## 2. 工作顺序：立票 → 文档 → 工作
+
+非琐碎改动（新功能、契约变更、行为变更）不许跳步：
+
+1. **立票**（yangzhou，项目 `MIANYANG`）：标题一句话；description = 来源/定位 + 需求目标 + `- [ ]` 验收清单；必带预估；挂在 `V3 FlowEngine` sprint（已开，`yz items show` 回读确认）。
+2. **文档先于代码**：口径写进 `D:/obsidian/projects/mianyang/flow-engine-*.md`（机制类）或 `cockpit-*.md`（驾驶舱类）。票写「要什么」，文档写「形状是什么」；不一致先改文档。
+3. **工作**：开工三件套见 §3，分支 `feat/MIANYANG-N-slug`，**不直接提交 main**。
+4. **收口**：push → 票面 comment（实现说明 + 验证结果 + 分支名）→ 票 move `In Review`；PR 由统筹 agent 建/审/合。更新 `.scratch/handoff/CURRENT.md`。
+
+## 3. 开工三件套（每张票必走，顺序不可换）
+
+```bash
+# ① 认领（票已指派给你 → 跳过；无指派 → yz assign MIANYANG-N 老大|老二）
+C:/Users/Administrator/bin/yz.cmd items show MIANYANG-N     # 回读：状态/指派/sprint
+
+# ② 起 worktree（主 checkout D:/code/mianyang 保持 main 干净，绝不在主 checkout 上开发）
+cd D:/code/mianyang && git fetch origin main
+git worktree add --detach D:/code/mianyang-wt-<N> origin/main
+cd D:/code/mianyang-wt-<N>
+
+# ③ 在 worktree 里建 GitHub 分支（禁 git checkout -b —— 票面 gitRefs 会空，断链）
+C:/Users/Administrator/bin/yz.cmd items branch MIANYANG-<N> feat/MIANYANG-<N>-<slug> --base main
+
+# ④ 移状态（自动，建完分支立刻做）
+C:/Users/Administrator/bin/yz.cmd items move MIANYANG-<N> "In Progress"
+
+# ⑤ 在 worktree 里编码 + 验证
+```
+
+为什么 worktree 要先建：`yz items branch` 的 git 动作**作用于当前目录**；在主 checkout 跑会把主 checkout 切到功能分支，导致串线（2026-12-26 实锤两次）。
+
+## 4. 验证（声称完成前必须跑）
+
+```bash
+cd flow-engine && node --test *.test.mjs      # 全量单测（务必先看红）
+cd flow-engine && node main.mjs --dry-run --once --verbose   # 装配自检，零副作用
+```
+- 改动涉及采集/判态：dry-run 输出里对应票的 substate 必须是你预期的那个。
+- 改动涉及 spawn/计划任务：附「无可见窗口」说明（怎么验的）。
+- 涉及 cockpit：`GRADLE_USER_HOME=F:\repo\gradle`；`@SpringBootTest` 的 `mianyang.record-dir` 指向临时目录。
+
+## 5. 状态与完成口径
+
+- 状态机：`To Do → In Progress → In Review → Done`（MIANYANG 无 QA/Manual Test 列）。
+- **你交的是 In Review**，不是 Done。Done/合并归统筹。
+- 票面 comment 模板：
+  ```
+  实现说明：<改了什么，1-3 条>
+  验证：node --test 全绿（N 项）；dry-run 显示 <票> substate=<x>
+  分支：feat/MIANYANG-N-slug（已 push）
+  未做/风险：<有就写，没有写「无」>
+  ```
+
+## 6. 口径覆盖点
+
+- 实测数字优于源码推断；说「慢/大」必须给出 ms、MB、条数。
+- `mianyang.db` 现为 rollback-journal（非 WAL）：ingest 写入时外部读会被锁（实测 >3s）。改库文件状态先问人。
+- boss 常驻纪律（2026-12-27 用户改口径）：**允许开机自启，但必须全程静默无窗**；`MianyangStackUp-Boot/Logon` = Ready、`MianyangHealthCheck` = Disabled。若自启失效，只有统筹/用户能手动拉起，agent 不得自行起 boss。
+- 旧文里「禁止后台启动 boss / 禁止自启」的说法已作废（那是因为弹窗骚扰，不是因为不要自启）。
