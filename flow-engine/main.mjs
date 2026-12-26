@@ -343,6 +343,17 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
   // MIANYANG-53(S11):活动信号 + streak + 失败告警标记(就地更新 st,末尾统一落盘)
   const snapshotNow = { ...snapshot, alerts: trackActivity(st, snapshot, now) };
+  // MIANYANG-41:收尾链完成度巡检 —— Done+MERGED 票缺步时 judge 补发 close-chain finding(不依赖 branch/worktree 残留)
+  const doneName = snapshot.stages?.done ?? "Done";
+  snapshotNow.closeStepsDone = {};
+  for (const t of snapshot.tickets ?? []) {
+    const num = t.pr?.number;
+    if (t.status === doneName && t.pr?.state === "MERGED" && num) {
+      const done = [];
+      for (let s = 1; s <= 6; s++) if (st.actions?.[closeChainKey(num, s)]) done.push(s);
+      snapshotNow.closeStepsDone[num] = done;
+    }
+  }
   const findings = decorate(judge(snapshotNow), cfg.policy);
   const text = formatFindings(snapshot, findings, opts);
   if (text) log(text);

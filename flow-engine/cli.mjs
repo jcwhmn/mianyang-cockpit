@@ -82,6 +82,8 @@ async function verbStatus(cfg, adapters, opts, log) {
     for (const [key, f] of failed) {
       line(`  ${key} 次数=${f.attempts ?? 1} at=${f.at ?? "?"} — ${String(f.error ?? "").split("\n")[0]}`);
     }
+    // MIANYANG-41:失败段必须带下一步,别让人猜
+    line("  下一步:boss reset <key> 清失败/airborne,原命令下轮自动重跑");
   } else {
     line("失败(0)");
   }

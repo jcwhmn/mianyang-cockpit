@@ -131,6 +131,25 @@ test("J11:Done 双真相源错位 + worktree 残留", () => {
   assert.deepEqual(substates(f), ["dual-truth", "worktree-clean"]);
 });
 
+test("MIANYANG-41:Done+MERGED 收尾缺步补跑;全齐不发;stuck 超限告警带下一步", () => {
+  const missing = judge(base([ticket({ status: "Done", pr: { number: 9, state: "MERGED" } })], { closeStepsDone: { 9: [1, 2, 3, 5] } }));
+  const f = missing.find((x) => x.substate === "merged-close");
+  assert.ok(f, "缺步 4,6 → 补跑 finding");
+  assert.equal(f.key, "close:9:4");
+  assert.match(f.detail, /4,6/);
+  const full = judge(base([ticket({ status: "Done", pr: { number: 9, state: "MERGED" } })], { closeStepsDone: { 9: [1, 2, 3, 4, 5, 6] } }));
+  assert.deepEqual(substates(full), [], "6 步全齐 → 无 finding");
+
+  const stuck = judge(base([ticket({ number: "YPJ-2", assignee: "老大", sprintId: "s1" })], {
+    alerts: { failedKeys: ["close:623:5"], stuckKeys: ["close:623:5"], recoveredKeys: [] },
+    failed: { "close:623:5": { attempts: 3, ticket: "YPJ-623", error: "EBUSY: resource busy" } },
+  }));
+  const s = stuck.find((x) => x.substate === "action-stuck");
+  assert.ok(s, "stuck → P0 告警");
+  assert.equal(s.priority, "P0");
+  assert.match(s.detail, /boss reset close:623:5/);
+});
+
 test("J12:全局 QA 停摆 + 排序 P0 在前", () => {
   const f = judge(base([
     ticket({ number: "YPJ-2", assignee: "老大", sprintId: "s1" }),

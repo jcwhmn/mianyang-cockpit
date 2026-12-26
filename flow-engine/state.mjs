@@ -183,6 +183,9 @@ export function trackActivity(state, snapshot, now = Date.now()) {
   }
 
   const failedKeys = Object.keys(state.failed ?? {});
+  // MIANYANG-41:attempts 超限 → stuck 清单(阈值 limits.failedAttemptsStuck,默认 3)
+  const stuckLimit = Number(snapshot?.limits?.failedAttemptsStuck ?? 3);
+  const stuckKeys = failedKeys.filter((k) => Number(state.failed[k]?.attempts ?? 1) >= stuckLimit);
   const alerted = (state.alertedFailed ??= {});
   const recoveredKeys = Object.keys(alerted).filter((k) => !failedKeys.includes(k));
   for (const k of recoveredKeys) delete alerted[k];
@@ -197,6 +200,7 @@ export function trackActivity(state, snapshot, now = Date.now()) {
     zeroStreak: streaks.zero,
     zeroSince: streaks.zeroSince ?? null,
     failedKeys,
+    stuckKeys,
     recoveredKeys,
   };
 }
