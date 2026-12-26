@@ -27,7 +27,7 @@ class StatsIntegrationTest {
         @DynamicPropertySource
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
-            registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
+            registry.add("spring.datasource.url") { "jdbc:postgresql://localhost:5432/mianyang_test" }
             registry.add("mianyang.session-dir") { root.toString() }
             registry.add("mianyang.ingest.interval-ms") { "3600000" }
         }

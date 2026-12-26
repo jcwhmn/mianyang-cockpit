@@ -6,7 +6,7 @@ CREATE INDEX idx_records_ticket ON records(ticket);
 
 CREATE TABLE ingest_offsets (
   source_file TEXT PRIMARY KEY,
-  offset INTEGER NOT NULL,
+  "offset" INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
 
@@ -23,7 +23,7 @@ CREATE INDEX idx_sessions_ticket ON sessions(ticket);
 CREATE INDEX idx_sessions_project ON sessions(project);
 
 CREATE TABLE session_messages (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   session_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
   entry_id TEXT,
@@ -42,7 +42,7 @@ CREATE TABLE session_messages (
 CREATE INDEX idx_session_messages_session ON session_messages(session_id, seq);
 
 CREATE TABLE session_blocks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   message_row_id INTEGER NOT NULL,
   idx INTEGER NOT NULL,
   kind TEXT NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE session_blocks (
 CREATE INDEX idx_session_blocks_message ON session_blocks(message_row_id);
 
 CREATE TABLE tool_calls (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   session_id TEXT NOT NULL,
   message_row_id INTEGER,
   call_id TEXT,
@@ -84,7 +84,7 @@ CREATE TABLE session_usage (
 );
 
 CREATE TABLE large_blobs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   kind TEXT NOT NULL,
   mime TEXT,
   chars INTEGER,
@@ -92,7 +92,7 @@ CREATE TABLE large_blobs (
 );
 
 CREATE TABLE flow_actions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   source_file TEXT NOT NULL,
   source_offset INTEGER NOT NULL,
   at TEXT,

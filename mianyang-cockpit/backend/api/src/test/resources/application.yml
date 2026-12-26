@@ -2,8 +2,13 @@
 # 注意:test 里的 application.yml 会整体遮蔽 main 的(不合并),故 datasource 也须给兜底值。
 spring:
   datasource:
-    url: jdbc:sqlite:${java.io.tmpdir}/mianyang-test-fallback.db
-    driver-class-name: org.sqlite.JDBC
+    url: jdbc:postgresql://localhost:5432/mianyang_test
+    driver-class-name: org.postgresql.Driver
+    username: postgres
+    password: postgres
+    hikari:
+      maximum-pool-size: 3
+      minimum-idle: 0
   flyway:
     enabled: true
 

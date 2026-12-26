@@ -1,6 +1,6 @@
 -- V4(MIANYANG-35):boss 周期日志 cycle.jsonl 摄取表;整行原文超阈值时入 large_blobs(blob_id)。
 CREATE TABLE engine_cycles (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   source_file TEXT NOT NULL,
   source_offset INTEGER NOT NULL,
   project TEXT,
