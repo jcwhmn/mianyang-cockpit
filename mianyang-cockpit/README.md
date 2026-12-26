@@ -71,5 +71,9 @@ npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数�
 
 ## 启动顺序
 
+**Docker(MIANYANG-62,推荐)**:cockpit 根目录 `rebuild.cmd` 一条命令 = 宿主编译(bootJar + next build)→ 打两个薄镜像 → `docker compose up -d`。数据走挂载(D:/data/mianyang、~/.pi/agent/sessions),容器重建不丢;后端路径用环境变量覆盖(`SPRING_DATASOURCE_URL=jdbc:sqlite:/data/mianyang/mianyang.db`、`MIANYANG_SESSION_DIR=/sessions`、`MIANYANG_FLOW_DIR=/data/mianyang/flow`、`MIANYANG_QA_INDEX_FILE=/qa-runs/index.jsonl`)。Docker Hub 被墙时拉不了 JDK 构建镜像,故编译留在宿主(见各 Dockerfile 注释)。
+
+前台窗口方式(调试用):
+
 1. `./gradlew :api:bootRun`(后端,8090)
 2. `npm run dev`(前端,3100) → 浏览器开 http://localhost:3100
