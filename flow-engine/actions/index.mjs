@@ -12,6 +12,7 @@ import { wakeDev } from "./wake-dev.mjs";
 import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
+import { proposeAssignment, sendDigest, sendNudge, sendMergeReminder } from "./notify-cards.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -27,6 +28,10 @@ const ACTION_MAP = {
   "mt-clean": wakeMt,
   dispatch,
   alert: sendAlert,
+  proposal: proposeAssignment,
+  digest: sendDigest,
+  nudge: sendNudge,
+  "merge-reminder": sendMergeReminder,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
@@ -324,6 +329,7 @@ export async function executeApprovedAsks(ctx) {
 
 export async function executeActions(findings, ctx) {
   const policy = validatePolicy(ctx.cfg?.policy);
+  ctx.findings = findings; // MIANYANG-67:digest 等聚合动作要看同轮全部 finding
   const executed = [];
   const planned = [];
   for (const f of findings) {

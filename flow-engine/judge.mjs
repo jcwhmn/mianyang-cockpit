@@ -14,7 +14,6 @@ import {
   mtCleanKey,
   mtExecKey,
   mtRebackKey,
-  proposalKey,
   qaRunKey,
   reworkKey,
   specKey,
@@ -156,6 +155,11 @@ function prFinding(num, pr, ctx) {
       ticket: num, substate: "green-ready", priority: "P3", owner: "me", action: "merge-pr",
       key: `merge:${pr.number}:${pr.headSha ?? "nosha"}`, detail: `PR #${pr.number} 全绿待人工合并`,
     }));
+    // MIANYANG-67:merge-pr 是 never(不自动合),通知走 auto 的 merge-reminder,否则全绿也无人知
+    out.push(finding({
+      ticket: num, substate: "green-ready", priority: "P3", owner: "me", action: "merge-reminder",
+      key: `merge-reminder:${pr.number}:${pr.headSha ?? "nosha"}`, detail: `PR #${pr.number} 全绿待人工合并`,
+    }));
   }
   return out;
 }
@@ -222,7 +226,7 @@ export function judgeTicket(ticket, ctx = {}) {
     if (!ticket.assignee) {
       out.push(finding({
         ticket: num, substate: "unassigned", priority: "P2", owner: "boss", action: "proposal",
-        key: proposalKey(num), detail: "To Do 未派工(提案)",
+        key: `proposal:${num}:${dayBucket(ctx.now)}`, detail: "To Do 未派工(提案)",
       }));
     }
     if (!ticket.sprintId) {
