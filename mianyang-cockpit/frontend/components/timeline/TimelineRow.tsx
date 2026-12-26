@@ -175,7 +175,7 @@ function DetailPager({ entryId, includeSys }: { entryId: number; includeSys: boo
       ))}
       {!head && loading && <CircularProgress size={16} />}
       {head && head.hasMore && (
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Typography
             component="span"
             variant="caption"
