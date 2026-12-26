@@ -6,7 +6,8 @@ function defaultExec(cmd, args, opts = {}) {
     execFile(
       cmd,
       args,
-      { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, ...opts },
+      // MIANYANG-61:boss 无控制台,子进程默认新建可见窗口 → 必须 windowsHide
+      { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...opts },
       (err, stdout, stderr) => {
         if (err) reject(new Error(`${cmd} ${args.join(" ")} 失败: ${String(stderr || err.message).trim()}`));
         else resolve({ stdout: String(stdout), stderr: String(stderr) });

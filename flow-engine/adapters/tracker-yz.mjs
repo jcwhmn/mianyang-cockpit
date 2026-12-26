@@ -12,7 +12,8 @@ function defaultExec(cmd, args) {
   const file = viaCmd(cmd) ? process.env.ComSpec || "cmd.exe" : cmd;
   const argv = viaCmd(cmd) ? ["/d", "/s", "/c", cmd, ...args] : args;
   return new Promise((resolve, reject) => {
-    execFile(file, argv, { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    // MIANYANG-61:boss 无控制台,cmd.exe 子进程默认新建可见窗口 → 必须 windowsHide
+    execFile(file, argv, { timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err) reject(new Error(`${cmd} ${args.join(" ")} 失败: ${String(stderr || err.message).trim()}`));
       else resolve({ stdout: String(stdout), stderr: String(stderr) });
     });
