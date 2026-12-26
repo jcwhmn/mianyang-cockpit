@@ -342,6 +342,20 @@ export function judgeTicket(ticket, ctx = {}) {
         key: alertKey("stale", num, dayBucket(ctx.now)), detail: `In Progress ${ticket.daysSinceCommit} 天无 commit`,
       }));
     }
+    // MIANYANG-68(G4):无活会话(台账 pid 全死/压根没登记)+ 票 1h 无 activity → 会话丢了,重派 dev
+    // 与 planWakeFindings 的 spec-draft 互斥:这里只管「分支已有 spec/实现 commit」的票(空白票另有出口)
+    const lostMinutes = Number(limits.sessionLostMinutes ?? 60);
+    const lastActivityMs = Number(ticket.lastActivityMs ?? 0);
+    const idleMin = lastActivityMs > 0 ? (ctx.now - lastActivityMs) / 60_000 : Number.POSITIVE_INFINITY;
+    const hasWork = spec.hasSpecCommit || spec.hasImplCommit;
+    // sessionHealthy 必须由快照显式给出(undefined = 尚未采集,不猜「丢了」)
+    if (hasWork && ticket.sessionHealthy === 0 && idleMin >= lostMinutes) {
+      out.push(finding({
+        ticket: num, substate: "session-lost", priority: "P1", owner: "developer", action: "wake-dev",
+        key: `session-lost:${num}:${hourBucket(ctx.now)}`, stage: spec.hasImplCommit ? "impl" : "spec-draft",
+        detail: `In Progress 无活会话且 ${Number.isFinite(idleMin) ? `${Math.floor(idleMin)} 分钟` : "从未"}无 activity:重派 dev 接着做`,
+      }));
+    }
     return out;
   }
 

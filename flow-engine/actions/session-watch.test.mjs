@@ -37,7 +37,7 @@ test("死亡会话 → 重派 finding(带接着做别重写);重复扫描不重�
   assert.equal(f2.length, 0, "1h 内不重发,防风暴");
 });
 
-test("重派窗口过期(>1h)后再发;respawns 达上限 → session-exhausted 告警一次", () => {
+test("重派窗口过期(>1h)后再发;respawns 达上限 → session-exhausted 升级一次(MIANYANG-68:走 session-escalate 动作)", () => {
   const st = emptyState();
   recordSession(st, { sessionId: "dev-A", pid: DEAD.pid, ticket: "A", stage: "impl", action: "wake-dev" });
   watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0 });
@@ -47,7 +47,7 @@ test("重派窗口过期(>1h)后再发;respawns 达上限 → session-exhausted 
   st.sessions["dev-A"].respawns = DEFAULT_MAX_RESPAWNS;
   const f3 = watchSessions({ state: st, now: 2000 * 60_000, check: liveCheck, stallMinutes: 0 });
   assert.equal(f3.length, 1);
-  assert.equal(f3[0].action, "alert");
+  assert.equal(f3[0].action, "session-escalate");
   assert.equal(f3[0].substate, "session-exhausted");
   const f4 = watchSessions({ state: st, now: 3000 * 60_000, check: liveCheck, stallMinutes: 0 });
   assert.equal(f4.length, 0, "exhausted 只报一次");

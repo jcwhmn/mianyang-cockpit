@@ -16,6 +16,7 @@ import { proposeAssignment, sendDigest, sendNudge, sendMergeReminder } from "./n
 import { notifyManualTest } from "./mt-notice.mjs";
 import { restartQa } from "./restart-qa.mjs";
 import { qaRun } from "./qa-run.mjs";
+import { escalateSession } from "./session-escalate.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -38,6 +39,7 @@ const ACTION_MAP = {
   "mt-notice": notifyManualTest,
   "restart-qa": restartQa,
   "qa-run": qaRun,
+  "session-escalate": escalateSession,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
@@ -81,6 +83,9 @@ export function revertForFinding(finding, cfg = {}) {
       return `结束 mt-${ticket} 会话`;
     case "mt-clean":
       return `重跑 mt-${ticket} 清理段`;
+    case "session-escalate":
+      // MIANYANG-68:纯告警 + 票面说明,无副作用可回退
+      return "无需回退(纯告警)";
     case "mt-notice":
       // MIANYANG-16:纯通知,无副作用可回退;下轮按幂等键重发
       return "无需回退(纯通知)";
