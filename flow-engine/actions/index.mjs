@@ -267,6 +267,13 @@ export async function executeApprovedAsks(ctx) {
       executed.push({ id: ask.id, action: ask.action, status: "dry" });
       continue;
     }
+    // MIANYANG-43:非 dryRun 且无 snapshot = 即时执行不可信,显式报错而非静默 skipped。
+    // 不改 state(保持 approved),下一轮 boss cycle 会重试;否则 pending 卡不再被回执/执行链拾取,永卡。
+    if (!ctx.snapshot) {
+      ctx.log?.(`[ask ] #${ask.id} ${ask.action} 无 snapshot,本轮无法即时执行,待下轮重试(仍 approved)`);
+      executed.push({ id: ask.id, action: ask.action, status: "skipped", pending: true });
+      continue;
+    }
     const finding = {
       ticket: ask.ticket,
       action: ask.action,
