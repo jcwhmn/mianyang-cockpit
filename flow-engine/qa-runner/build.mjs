@@ -3,6 +3,7 @@
 import { copyFileSync, existsSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { run } from "./proc.mjs";
 
 const tail = (s, n = 40) => s.trim().split(/\r?\n/).slice(-n).join("\n");
