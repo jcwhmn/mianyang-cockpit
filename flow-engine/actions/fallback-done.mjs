@@ -3,6 +3,9 @@ import { fallbackDoneKey } from "../state.mjs";
 import { runStep } from "./step.mjs";
 
 export async function fallbackDone(ctx) {
+  // MIANYANG-46:Done 门禁 —— snapshot 里 PR 未 MERGED 就不推 Done(机械路径闸门)
+  const prState = ctx.snapshot?.tickets?.find((t) => t.number === ctx.finding?.ticket)?.pr?.state;
+  if (prState && prState !== "MERGED") return { status: "skipped", reason: "pr-not-merged" };
   const f = ctx.finding ?? {};
   const ticket = ctx.snapshot?.tickets?.find((t) => t.number === f.ticket);
   if (!ticket) return { status: "skipped", reason: "no-ticket" };

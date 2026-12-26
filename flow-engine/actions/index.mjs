@@ -6,6 +6,7 @@ import { specCard } from "./spec-card.mjs";
 import { createPr } from "./create-pr.mjs";
 import { worktreeClean } from "./worktree-clean.mjs";
 import { fallbackDone } from "./fallback-done.mjs";
+import { crossLineStatus } from "./cross-line.mjs";
 import { wakeDev } from "./wake-dev.mjs";
 import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
@@ -16,6 +17,7 @@ const ACTION_MAP = {
   "create-pr": createPr,
   "worktree-clean": worktreeClean,
   "fallback-done": fallbackDone,
+  "cross-line-status": crossLineStatus,
   "wake-dev": wakeDev,
   "spec-card": specCard,
   "mt-prep-request": wakeMt,
@@ -38,6 +40,9 @@ export function revertForFinding(finding, cfg = {}) {
   switch (finding.action) {
     case "fallback-done":
       return `yz items move ${ticket} "${stages.review ?? "In Review"}"`;
+    case "cross-line-status":
+      // MIANYANG-46:回灌后若发现 PR 其实已合,可一键恢复 Done
+      return `yz items move ${ticket} "${stages.done ?? "Done"}"(确认 PR 已合后)`;
     case "close-duplicate":
       return `yz items move ${ticket} "${stages.todo ?? "To Do"}"`;
     case "rerun-ci":

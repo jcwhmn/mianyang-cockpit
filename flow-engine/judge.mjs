@@ -28,8 +28,8 @@ const DEFAULT_STAGES = {
   done: "Done",
 };
 
-function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "" }) {
-  return { scope, ticket, substate, priority, owner, action, key, detail, tier: null };
+function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null }) {
+  return { scope, ticket, substate, priority, owner, action, key, detail, revert, tier: null };
 }
 
 const bodyOf = (c) => String(c?.body ?? "");
@@ -182,9 +182,11 @@ export function judgeTicket(ticket, ctx = {}) {
 
   if (status === stages.done) {
     if (ticket.pr?.state === "OPEN") {
+      // MIANYANG-46:Done 门禁回灌 —— PR 未合不得 Done,报红并给一键报回
       out.push(finding({
-        ticket: num, substate: "dual-truth", priority: "P2", owner: "boss", action: "cross-line-status",
-        key: `cross-line:${num}:${ticket.pr.number}`, detail: "票 Done 但 PR 仍 OPEN",
+        ticket: num, substate: "dual-truth", priority: "P1", owner: "boss", action: "cross-line-status",
+        key: `cross-line:${num}:${ticket.pr.number}`, detail: "票 Done 但 PR 仍 OPEN,报回复核",
+        revert: `yz items move ${num} "${stages.review ?? "In Review"}"`,
       }));
     }
     // MIANYANG-41:完成度巡检 —— Done+MERGED 但 closeChain 6 步不齐 → 补跑缺步(不依赖 branch/worktree 残留)
