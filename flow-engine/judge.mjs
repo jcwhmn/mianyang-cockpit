@@ -17,6 +17,7 @@ import {
   mtRebackKey,
   proposalKey,
   qaRunKey,
+  dispatchKey,
   reworkKey,
   specKey,
 } from "./state.mjs";
@@ -31,10 +32,10 @@ const DEFAULT_STAGES = {
   done: "Done",
 };
 
-function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null }) {
+function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null, stage = null }) {
   // MIANYANG-64:judge 声明过的动作登记到模块级集合,供启动/每轮自检比对 ACTION_MAP(不写就会静默 no-impl)
   if (action) DECLARED_JUDGE_ACTIONS.add(action);
-  return { scope, ticket, substate, priority, owner, action, key, detail, revert, tier: null };
+  return { scope, ticket, substate, priority, owner, action, key, detail, revert, stage, tier: null };
 }
 
 // 声明是静态的,随 judge() 调用只增不减;暴露只读视图
@@ -45,6 +46,37 @@ export function judgeDeclaredActions() {
 
 const bodyOf = (c) => String(c?.body ?? "");
 const lastOf = (arr) => (arr && arr.length ? arr[arr.length - 1] : null);
+
+// MIANYANG-65:与 dispatch.mjs sortByBoard 同口径 —— boardOrder 升序(缺失沉底),同序按票号
+const dispatchOrderOf = (t) => {
+  const v = t?.boardOrder;
+  if (v === null || v === undefined || v === "") return Number.MAX_SAFE_INTEGER;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+};
+const dispatchNumOf = (s) => {
+  const m = /(\d+)\s*$/.exec(String(s ?? ""));
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+};
+
+/** MIANYANG-65:自动派活候选 —— To Do + 未 blocked + 无分支/worktree。 */
+function dispatchCandidates(ctx, stages) {
+  return (ctx.tickets ?? []).filter((t) => {
+    if (t.status !== stages.todo) return false;
+    if (t.blocked) return false;
+    if ((t.blockedBy ?? []).length) return false;
+    const branchRef = (t.gitRefs ?? []).find((g) => g.kind === "branch")?.ref ?? t.branch ?? null;
+    return !branchRef && !t.worktreeResidual;
+  });
+}
+
+/** MIANYANG-65:看板序最前的候选才挂 dispatch action(每轮最多派 1 张)。 */
+function isDispatchChampion(ticket, candidates) {
+  const best = [...candidates].sort(
+    (a, b) => dispatchOrderOf(a) - dispatchOrderOf(b) || dispatchNumOf(a.number) - dispatchNumOf(b.number),
+  )[0];
+  return Boolean(best) && best.number === ticket.number;
+}
 
 function commentHas(comments, re) {
   return (comments ?? []).some((c) => re.test(bodyOf(c)));
@@ -246,11 +278,22 @@ export function judgeTicket(ticket, ctx = {}) {
     if (ticket.overdue) {
       out.push(finding({ ticket: num, substate: "overdue", priority: "P4", owner: "boss", action: "digest", key: `digest:${dayBucket(ctx.now)}:${num}`, detail: "overdue" }));
     }
-    if (ticket.assignee && !ticket.blocked) {
-      const wipLimit = ctx.wipLimit;
-      if (Number.isFinite(wipLimit) && ctx.wipCount >= wipLimit) {
-        out.push(finding({ ticket: num, substate: "wip-full", priority: "P1", owner: "boss", action: "report-wip", detail: `WIP 已满(${ctx.wipCount}/${wipLimit})` }));
-      } else {
+    const wipLimit = ctx.wipLimit;
+    const wipFull = Number.isFinite(wipLimit) && ctx.wipCount >= wipLimit;
+    if (ticket.assignee && !ticket.blocked && wipFull) {
+      out.push(finding({ ticket: num, substate: "wip-full", priority: "P1", owner: "boss", action: "report-wip", detail: `WIP 已满(${ctx.wipCount}/${wipLimit})` }));
+    } else if (!ticket.blocked && !(ticket.blockedBy ?? []).length && !wipFull) {
+      // MIANYANG-65(G3):自动派活 —— WIP 有余量 + 未 blocked + 无分支/worktree;只有看板序冠军挂 dispatch action(每轮最多 1 张)
+      const cands = dispatchCandidates(ctx, stages);
+      const me = cands.find((t) => t.number === num);
+      if (me && isDispatchChampion(me, cands)) {
+        out.push(finding({
+          ticket: num, substate: "ready", priority: "P1", owner: "boss", action: "dispatch",
+          key: dispatchKey(num), detail: "自动派活:建分支→worktree→In Progress",
+        }));
+      } else if (me && ticket.assignee) {
+        out.push(finding({ ticket: num, substate: "ready", priority: "P1", owner: "developer", detail: "可开工(排队,下轮自动派)" }));
+      } else if (!me && ticket.assignee) {
         out.push(finding({ ticket: num, substate: "ready", priority: "P1", owner: "developer", detail: "可开工(建分支→spec)" }));
       }
     }
@@ -279,6 +322,13 @@ export function judgeTicket(ticket, ctx = {}) {
         ticket: num, substate: "spec-pending-review", priority: "P0", owner: "me", action: "spec-card",
         key: specKey(num, round), detail: `spec v${round} 待过目(分支无实现 commit)`,
         impact: specSummary(ticket),
+      }));
+    }
+    // MIANYANG-65(G3):In Progress + worktree 已备 + 分支无 spec/实现 commit → 起草 spec(与原 planWakeFindings 同条件,收敛到 judge)
+    if (ticket.worktreeResidual && branch && !spec.hasSpecCommit && !spec.hasImplCommit && !spec.lastRejected) {
+      out.push(finding({
+        ticket: num, substate: "spec-draft", priority: "P1", owner: "developer", action: "wake-dev",
+        key: `spec-draft:${num}`, stage: "spec-draft", detail: "worktree 已备,分支无 spec/实现 commit,唤 dev 起草",
       }));
     }
     const staleDays = Number(limits.staleDays ?? 3);
@@ -459,6 +509,7 @@ export function judge(snapshot) {
     closeStepsDone: snapshot.closeStepsDone ?? null,
     mtEnv: snapshot.mtEnv ?? null, // MIANYANG-45:dev 环境版本比对
     wipCount,
+    tickets,
     now,
   };
   const out = [];
