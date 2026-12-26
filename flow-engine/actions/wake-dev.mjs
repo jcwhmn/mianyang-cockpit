@@ -39,8 +39,7 @@ function roundFromKey(key) {
   return m ? Number(m[1]) : null;
 }
 
-/** 按 ticket.branch / 路径后缀匹配真实 worktree;找不到返回 null(不猜路径)。 */
-export async function resolveTicketWorktree(ctx, ticket) {
+/** 按 ticket.branch / 路径后缀匹配真实 worktree;找不到返回 null(不猜路径)。 */export async function resolveTicketWorktree(ctx, ticket) {
   const vcs = ctx?.adapters?.vcs;
   if (!vcs?.listWorktrees) return null;
   let worktrees = [];
@@ -61,6 +60,34 @@ export async function resolveTicketWorktree(ctx, ticket) {
   return hit?.path ?? null;
 }
 
+/** MIANYANG-68(G4):主 checkout 守卫 —— 分支不在 main 就拒绝拉会话/建分支(不自动切,避免与人打架)。 */
+export async function assertMainCheckout(ctx) {
+  const vcs = ctx?.adapters?.vcs;
+  const main = ctx?.cfg?.vcs?.mainBranch ?? "main";
+  if (!vcs?.currentBranch) return { ok: true, branch: null };
+  let branch = null;
+  try {
+    branch = await vcs.currentBranch();
+  } catch (e) {
+    ctx.log?.(`[warn] 读主 checkout 分支失败(放行):${e.message ?? e}`);
+    return { ok: true, branch: null };
+  }
+  if (!branch || branch === main || branch === "HEAD") return { ok: true, branch };
+  return { ok: false, branch, main };
+}
+
+/** 守卫拒绝时不能默不作声 —— Slack alert 一路(dry-run 不发,dry-run 零外呼;发不出去只记日志)。 */
+async function alertOffMain(ctx, guard, ticket) {
+  const text = `[guard] ${ticket ?? "?"} 拒绝:主 checkout 在 ${guard.branch},不在 ${guard.main}。不自动切分支,人工处理后再派。`;
+  ctx.log?.(text);
+  if (ctx.dryRun) return;
+  try {
+    await ctx.adapters?.notifier?.send?.({ ticket: ticket ?? null, category: "alert", text, state: ctx.state });
+  } catch (e) {
+    ctx.log?.(`[warn] 守卫告警发送失败:${e.message ?? e}`);
+  }
+}
+
 export async function wakeDev(ctx) {
   const finding = ctx.finding ?? {};
   const ticket = (ctx.snapshot?.tickets ?? []).find((t) => t.number === finding.ticket);
@@ -79,6 +106,12 @@ export async function wakeDev(ctx) {
   }
   const agent = ctx.adapters?.agent;
   if (!agent?.spawnSession) throw new Error("wake-dev: 缺 agent 适配器");
+  // MIANYANG-68:主 checkout 不在 main → 不拉会话(并行串线实锤:A118)
+  const guard = await assertMainCheckout(ctx);
+  if (!guard.ok) {
+    await alertOffMain(ctx, guard, ticket.number);
+    return { status: "skipped", reason: "main-checkout-off-main" };
+  }
   const prefix = ctx.cfg?.agent?.devSessionPrefix ?? "dev-";
   const sessionId = `${prefix}${ticket.number}`;
   const prompt =

@@ -65,15 +65,15 @@ export function watchSessions({
     const base = { ticket: s.ticket, action: s.action ?? "wake-dev" };
     if (!r.alive) {
       if ((s.respawns ?? 0) >= maxRespawns) {
-        // 限流:不自动重派,告警请人接手(只报一次)
+        // 限流:不自动重派,升级请人接手(只报一次) —— MIANYANG-68:Slack + 票面 comment + state.failed 三件
         if (!s.exhaustedAlerted) {
           set(s, "exhaustedAlerted", true);
           out.push({
             ...base,
-            action: "alert",
+            action: "session-escalate",
             substate: "session-exhausted",
             key: `session-exhausted:${sid}`,
-            detail: `会话 ${sid}(${s.ticket} ${s.stage})已重派 ${s.respawns} 次仍死,停止自动重派,请人工接手;最后 pid=${s.pid}`,
+            detail: `dev 会话 ${sid}(${s.ticket} ${s.stage})已重派 ${s.respawns} 次仍失败,停止自动重派,需人介入;最后 pid=${s.pid}`,
           });
         }
         continue;

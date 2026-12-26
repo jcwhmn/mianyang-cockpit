@@ -30,10 +30,10 @@ const DEFAULT_STAGES = {
   done: "Done",
 };
 
-function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null }) {
+function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null, stage = null }) {
   // MIANYANG-64:judge 声明过的动作登记到模块级集合,供启动/每轮自检比对 ACTION_MAP(不写就会静默 no-impl)
   if (action) DECLARED_JUDGE_ACTIONS.add(action);
-  return { scope, ticket, substate, priority, owner, action, key, detail, revert, tier: null };
+  return { scope, ticket, substate, priority, owner, action, key, detail, revert, stage, tier: null };
 }
 
 // 声明是静态的,随 judge() 调用只增不减;暴露只读视图
@@ -285,6 +285,20 @@ export function judgeTicket(ticket, ctx = {}) {
       out.push(finding({
         ticket: num, substate: "stale", priority: "P2", owner: "boss", action: "nudge",
         key: alertKey("stale", num, dayBucket(ctx.now)), detail: `In Progress ${ticket.daysSinceCommit} 天无 commit`,
+      }));
+    }
+    // MIANYANG-68(G4):无活会话(台账 pid 全死/压根没登记)+ 票 1h 无 activity → 会话丢了,重派 dev
+    // 与 planWakeFindings 的 spec-draft 互斥:这里只管「分支已有 spec/实现 commit」的票(空白票另有出口)
+    const lostMinutes = Number(limits.sessionLostMinutes ?? 60);
+    const lastActivityMs = Number(ticket.lastActivityMs ?? 0);
+    const idleMin = lastActivityMs > 0 ? (ctx.now - lastActivityMs) / 60_000 : Number.POSITIVE_INFINITY;
+    const hasWork = spec.hasSpecCommit || spec.hasImplCommit;
+    // sessionHealthy 必须由快照显式给出(undefined = 尚未采集,不猜「丢了」)
+    if (hasWork && ticket.sessionHealthy === 0 && idleMin >= lostMinutes) {
+      out.push(finding({
+        ticket: num, substate: "session-lost", priority: "P1", owner: "developer", action: "wake-dev",
+        key: `session-lost:${num}:${hourBucket(ctx.now)}`, stage: spec.hasImplCommit ? "impl" : "spec-draft",
+        detail: `In Progress 无活会话且 ${Number.isFinite(idleMin) ? `${Math.floor(idleMin)} 分钟` : "从未"}无 activity:重派 dev 接着做`,
       }));
     }
     return out;

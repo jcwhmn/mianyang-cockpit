@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
-import { checkLockOwner, readLockInfo } from "./pidlock.mjs";
+import { checkLockOwner, pidAlive, readLockInfo } from "./pidlock.mjs";
 import { withStateLock } from "./filelock.mjs";
 import { judge, judgeDeclaredActions } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
@@ -195,6 +195,14 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     const pr = rawPr ? { ...rawPr, closeSteps: rawPr.closeSteps ?? closeSteps } : null;
     const worktreeResidual = worktreeResidualFor(worktrees, merged.number, branch ?? pr?.headRefName);
     const branchExists = Boolean(branch ? remoteSet.has(branch) : pr?.headRefName ? remoteSet.has(pr.headRefName) : false);
+    // MIANYANG-68:会话健康度 + 票级 activity —— judge 据此判 session-lost(只对 wip 票算)
+    const lastActivityMs = merged.status === wipName
+      ? ((await tryCall(() => tracker.listActivity(merged.itemId), warnings, `tracker.listActivity ${item.number}`)) ?? [])
+        .reduce((mx, a) => Math.max(mx, Date.parse(a?.createdAt ?? a?.at ?? a?.ts ?? "") || 0), 0)
+      : 0;
+    const sessionHealthy = Object.values(state?.sessions ?? {}).filter(
+      (s) => s?.ticket === merged.number && pidAlive(s.pid),
+    ).length;
     tickets.push({
       ...merged,
       branch,
@@ -205,6 +213,8 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       qa: qa.latestByTicket?.[merged.number] ?? null,
       worktreeResidual,
       branchExists,
+      lastActivityMs,
+      sessionHealthy,
       headSha: pr?.headSha ?? null,
     });
   }
@@ -318,13 +328,16 @@ export function capWakeFindings(list, max = 2) {
   let n = 0;
   const kept = [];
   const dropped = [];
+  // MIANYANG-68:同一票只允许一条 wake-dev —— signals.next / respawn / session-lost 三源重叠时先到者赢,防 dev-<票> 双开
+  const wokeTickets = new Set();
   for (const f of list) {
     if (f.action === "wake-dev") {
-      if (n >= limit) {
+      if (n >= limit || wokeTickets.has(f.ticket)) {
         dropped.push(f);
         continue;
       }
       n++;
+      wokeTickets.add(f.ticket);
     }
     kept.push(f);
   }

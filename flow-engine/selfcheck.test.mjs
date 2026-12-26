@@ -38,9 +38,11 @@ test("MIANYANG-64:仅 judge 声明(无 policy 项)→ 不拒启,unimplementedAct
   const declared = judgeDeclaredActions();
   assert.ok(declared.includes("qa-run"), "qa-run 应被登记为 judge 声明");
   assert.ok(fs.some((f) => f.action === "qa-run"));
-  const r = unimplementedActions(BASE_POLICY, declared);
+  const r = unimplementedActions(BASE_POLICY, [...declared, "judge-only-ghost"]);
   assert.equal(r.auto.length, 0);
-  assert.ok(r.judgeOnly.includes("qa-run"), "qa-run 无实现且不在 policy → judgeOnly");
+  // MIANYANG-66 起 qa-run 已有实现,改用确实无实现的声明动作验 judgeOnly 口径
+  assert.ok(!r.judgeOnly.includes("qa-run"), "qa-run 已有实现,不许再报 judgeOnly");
+  assert.ok(r.judgeOnly.includes("judge-only-ghost"), "无实现且不在 policy → judgeOnly");
   assert.ok(r.judgeOnly.every((a) => !BASE_POLICY.auto.includes(a) && !BASE_POLICY.ask.includes(a)));
 });
 

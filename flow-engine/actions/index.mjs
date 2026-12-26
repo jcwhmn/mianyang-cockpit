@@ -14,6 +14,7 @@ import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
 import { restartQa } from "./restart-qa.mjs";
 import { qaRun } from "./qa-run.mjs";
+import { escalateSession } from "./session-escalate.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -31,6 +32,7 @@ const ACTION_MAP = {
   alert: sendAlert,
   "restart-qa": restartQa,
   "qa-run": qaRun,
+  "session-escalate": escalateSession,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
@@ -74,6 +76,9 @@ export function revertForFinding(finding, cfg = {}) {
       return `结束 mt-${ticket} 会话`;
     case "mt-clean":
       return `重跑 mt-${ticket} 清理段`;
+    case "session-escalate":
+      // MIANYANG-68:纯告警 + 票面说明,无副作用可回退
+      return "无需回退(纯告警)";
     case "spec-card":
       // MIANYANG-38:有显式 revert,tier 不再被降 never
       return `yz items move ${ticket} "${stages.wip ?? "In Progress"}"(spec 打回重写)`;
