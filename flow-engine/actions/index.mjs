@@ -2,6 +2,7 @@
 import { validatePolicy, tierOf } from "../policy.mjs";
 import { formatAskCard, parseReceipts, resolveAskTier } from "../ask-cards.mjs";
 import { closeChain } from "./close-chain.mjs";
+import { specCard } from "./spec-card.mjs";
 import { createPr } from "./create-pr.mjs";
 import { worktreeClean } from "./worktree-clean.mjs";
 import { fallbackDone } from "./fallback-done.mjs";
@@ -16,6 +17,7 @@ const ACTION_MAP = {
   "worktree-clean": worktreeClean,
   "fallback-done": fallbackDone,
   "wake-dev": wakeDev,
+  "spec-card": specCard,
   "mt-prep-request": wakeMt,
   "mt-clean": wakeMt,
   dispatch,
@@ -46,6 +48,9 @@ export function revertForFinding(finding, cfg = {}) {
       return `结束 mt-${ticket} 会话`;
     case "mt-clean":
       return `重跑 mt-${ticket} 清理段`;
+    case "spec-card":
+      // MIANYANG-38:有显式 revert,tier 不再被降 never
+      return `yz items move ${ticket} "${stages.wip ?? "In Progress"}"(spec 打回重写)`;
     case "dispatch":
       return `yz items move ${ticket} "${stages.todo ?? "To Do"}"(并删 worktree)`;
     default:

@@ -31,10 +31,14 @@ export function formatAskCard({
       `      默认:不执行(never,只提示)`,
     ].join("\n");
   }
+  // MIANYANG-38:spec 卡 = 一次可完成的 review,两条回执路都写明
+  const receipt = action === "spec-card"
+    ? `      回执:#${id} 同意(=spec 通过,起 impl)/ #${id} 跳过(仅记录);或 thread 回「spec 通过」        默认:不执行`
+    : `      回执:#${id} 同意 / #${id} 跳过        默认:不执行`;
   return [
     `[#${id}] ask  ${action}  ${label}`,
     impactLine,
-    `      回执:#${id} 同意 / #${id} 跳过        默认:不执行`,
+    receipt,
   ].join("\n");
 }
 

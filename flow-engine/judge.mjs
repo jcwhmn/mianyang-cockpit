@@ -58,6 +58,27 @@ function specFlags(ticket) {
   return { hasSpecCommit, hasImplCommit, approved: Boolean(spec.approved), round: Number(spec.round ?? 1), lastRejected: Boolean(spec.lastRejected) };
 }
 
+/** MIANYANG-38:spec 摘要 —— 目的/范围 + 非目标 + ★ 未答项,各截 ≤3 行;读不到内容就明说。 */
+export function specSummary(ticket, maxLines = 3) {
+  const meta = ticket.specDraft;
+  if (!meta?.path) return "摘要:分支上无 docs/spec/*.md";
+  const head = `spec:${meta.path}(${meta.branch ?? "?"}@${String(meta.sha ?? "?").slice(0, 7)})`;
+  const lines = String(meta.content ?? "").split(/\r?\n/);
+  const cap = (arr) => arr.slice(0, maxLines).join(" / ") || "—";
+  const section = (re) => {
+    const i = lines.findIndex((l) => re.test(l));
+    if (i < 0) return [];
+    return lines.slice(i + 1).map((l) => l.trim()).filter((l) => l && !/^#+\s/.test(l));
+  };
+  const stars = lines.map((l) => l.trim()).filter((l) => l.startsWith("★"));
+  return [
+    head,
+    `目的/范围:${cap(section(/目的|范围/))}`,
+    `非目标:${cap(section(/非目标/))}`,
+    `★ 未答:${cap(stars)}`,
+  ].join("\n");
+}
+
 function prFinding(num, pr, ctx) {
   const out = [];
   if (!pr) {
@@ -244,6 +265,7 @@ export function judgeTicket(ticket, ctx = {}) {
       out.push(finding({
         ticket: num, substate: "spec-pending-review", priority: "P0", owner: "me", action: "spec-card",
         key: specKey(num, round), detail: `spec v${round} 待过目(分支无实现 commit)`,
+        impact: specSummary(ticket),
       }));
     }
     const staleDays = Number(limits.staleDays ?? 3);
