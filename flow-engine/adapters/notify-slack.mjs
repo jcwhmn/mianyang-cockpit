@@ -53,6 +53,11 @@ export function createNotifier(cfg, deps = {}) {
     return webhookUrl;
   }
 
+  function channelInbound() {
+    // MIANYANG-58:入站频道;未配 notify.inbound.channel 时返回 null(上层回退 actions 频道)
+    return notifyCfg.inbound?.channel ?? null;
+  }
+
   function channelFor(category) {
     const key = CATEGORY_CHANNEL[category];
     if (!key) throw new Error(`notify-slack: 未知 category「${category}」`);
@@ -148,23 +153,39 @@ export function createNotifier(cfg, deps = {}) {
         return [];
       }
     },
+    // MIANYANG-58:入站频道轮询(单页 50 条,oldest 排重;翻页不够再升级)
+    async fetchChannel({ oldest = null } = {}) {
+      if (!loadTokens()?.botToken) return { messages: [] };
+      try {
+        const channel = channelInbound() ?? channelFor("actions");
+        const data = await apiPost("conversations.history", { channel, limit: 50, ...(oldest ? { oldest } : {}) }, true);
+        return { messages: data.messages ?? [], channel };
+      } catch (e) {
+        log(`[slack] 读取入站频道失败:${e.message ?? e}`);
+        return { messages: [] };
+      }
+    },
   };
 }
 
 export function createStubNotifier() {
   const sent = [];
-  return {
+  const stubApi = {
     kind: "slack-stub",
     sent,
+    async fetchChannel() {
+      return { messages: [] };
+    },
     async notify(message) {
       sent.push(message);
       return { stub: true, ok: true, ts: `stub-${sent.length}`, via: "stub" };
     },
     async send(message) {
-      return this.notify(message);
+      return stubApi.notify(message);
     },
     async fetchThread() {
       return [];
     },
   };
+  return stubApi;
 }

@@ -5,6 +5,8 @@ const SPEC_APPROVE_RE = /^spec\s*通过$/;
 const SPEC_REJECT_RE = /^spec\s*打回[:：]\s*([\s\S]*)$/;
 const MT_PASS_RE = /^通过$/;
 const ASK_CARD_RE = /^\[#\d+\]\s*(ask|never)\b/;
+// MIANYANG-58:入站指令须带票号前缀,如「MIANYANG-42: spec 通过」
+const INBOUND_RE = /^((?:MIANYANG|YPJ)-\d+)\s*[:：]\s*([\s\S]+)$/;
 const APPROVE_EMOJI = new Set(["white_check_mark", "heavy_check_mark", "ballot_box_with_check"]);
 const SKIP_EMOJI = new Set(["x", "heavy_multiplication_x", "negative_squared_cross_mark"]);
 
@@ -64,6 +66,29 @@ export function parseSlackSignals(messages) {
   return out;
 }
 
+/** MIANYANG-58:入站频道消息 → { signals:[{number,text,ts}], ignored:[留痕] }。白名单外/无票号/非 bot 本人一律拦。 */
+export function parseInboundSignals(messages, { whitelist = [], selfId = null } = {}) {
+  const signals = [];
+  const ignored = [];
+  for (const msg of messages ?? []) {
+    const ts = msg?.ts;
+    if (ts == null) continue;
+    const user = msg?.user ?? null;
+    const text = String(msg?.text ?? "").replace(/<@\w+>/g, "").trim();
+    if (msg?.subtype === "bot_message" || (selfId && user === selfId)) continue;
+    const m = INBOUND_RE.exec(text);
+    if (!m) {
+      ignored.push({ ts, user, reason: "no-ticket-prefix", text: text.slice(0, 80) });
+      continue;
+    }
+    if (!whitelist.includes(user)) {
+      ignored.push({ ts, user, reason: "not-whitelisted", text: text.slice(0, 80) });
+      continue;
+    }
+    signals.push({ number: m[1], text: m[2].trim(), ts });
+  }
+  return { signals, ignored };
+}
 /** 进入 In Progress 之前最后一次 assigned/reassigned 的 newValue(显示名);找不到返回 null。 */
 export function resolveOriginalDeveloper(activity, { wipName = "In Progress" } = {}) {
   const list = (activity ?? [])
@@ -271,5 +296,39 @@ export async function consumeSignals(ctx) {
       log(`[signal] ${number} ${sig.kind} ${sig.source}:${sig.id} — ${note}`);
     }
   }
+
+  // MIANYANG-58:Slack 入站(@bot 派活/应答)→ 白名单校验 → 桥接为票面 comment(与 comment 入口同一地位,judge/信号机不感知来源)
+  if (!ctx.dryRun && notifier?.fetchChannel) {
+    try {
+      const whitelist = ctx.cfg?.notify?.inbound?.whitelist ?? [];
+      const { messages } = await notifier.fetchChannel({ oldest: state.slackInbound?.lastTs ?? null });
+      const { signals: inbound, ignored } = parseInboundSignals(messages, { whitelist });
+      state.slackInbound ??= { lastTs: null, seen: [], ignored: [] };
+      state.slackInbound.seen ??= [];
+      if (ignored.length) {
+        state.slackInbound.ignored = [...(state.slackInbound.ignored ?? []), ...ignored].slice(-100); // 留痕,最多 100 条
+        for (const g of ignored) log(`[inbound] 忽略(${g.reason})user=${g.user}:${g.text}`);
+      }
+      for (const m of inbound) {
+        if (state.slackInbound.seen.includes(m.ts)) continue;
+        const num = m.number.replace(/^\w+-/, "");
+        const ticket = (snapshot?.tickets ?? []).find((t) => String(t.number).replace(/^\w+-/, "") === num);
+        if (!ticket) {
+          state.slackInbound.ignored = [...(state.slackInbound.ignored ?? []), { ts: m.ts, reason: "ticket-not-on-board", text: `${m.number} ${m.text.slice(0, 60)}` }].slice(-100);
+          log(`[inbound] 忽略(ticket-not-on-board):${m.number}`);
+          continue;
+        }
+        await tracker.comment(ticket.itemId, m.text);
+        state.slackInbound.seen.push(m.ts);
+        log(`[inbound] ${m.number} ← slack:${m.ts} 桥接为 comment`);
+      }
+      state.slackInbound.seen = state.slackInbound.seen.slice(-200);
+      const maxTs = (messages ?? []).map((x) => x?.ts).filter(Boolean).sort().pop();
+      if (maxTs) state.slackInbound.lastTs = maxTs;
+    } catch (e) {
+      log(`[warn] 入站频道桥接失败:${e.message ?? e}`);
+    }
+  }
+
   return { consumed, planned };
 }

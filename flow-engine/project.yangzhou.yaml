@@ -59,6 +59,9 @@ notify:
   channelOps: C0CV5FYCL1M              # 异常告警
   channelStats: C0CV5FYCL1M            # 日报
   webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向
+  inbound:                              # MIANYANG-58:入站呼叫
+    channel: C0CV5FYCL1M                # 轮询此频道的 @bot 消息(与 actions 同频)
+    whitelist: []                       # Slack member ID 白名单;空 = 全忽略(安全缺省)。填法:Slack 个人资料 → Member ID,如 ["U0123ABCDEF"]
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
   # 只列有实现的动作(MIANYANG-49):无 ACTION_MAP 实现的不要写进来 —— 否则卡片是假按钮
