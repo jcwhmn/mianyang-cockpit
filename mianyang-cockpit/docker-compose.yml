@@ -30,3 +30,6 @@ services:
       - backend
     ports:
       - "3100:3100"
+    environment:
+      # 容器内服务端取数走 compose 网络;浏览器端 bundle 已预编译,仍直连宿主 localhost:8090(CORS 已放行)
+      NEXT_PUBLIC_API_BASE: http://backend:8090
