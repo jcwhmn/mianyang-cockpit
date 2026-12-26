@@ -13,6 +13,7 @@ import {
   dayBucket,
   mtCleanKey,
   mtExecKey,
+  mtNoticeKey,
   mtRebackKey,
   proposalKey,
   qaRunKey,
@@ -329,6 +330,12 @@ export function judgeTicket(ticket, ctx = {}) {
       out.push(finding({
         ticket: num, substate: "mt-triage", priority: "P1", owner: "boss", action: "mt-prep-request",
         key: `mt-triage:${num}`, detail: "Manual Test 待分诊(缺省转 me)",
+      }));
+      // MIANYANG-16:刚进 Manual Test 就要叫到人 —— 同轮 Slack + 本机 toast(纯通知,不改票)
+      out.push(finding({
+        ticket: num, substate: "mt-notify", priority: "P2", owner: "me", action: "mt-notice",
+        key: mtNoticeKey(num, String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8)),
+        detail: "票转 Manual Test:呼叫用户手测(Slack + 本机 toast)",
       }));
     } else if (ctx.mtEnv?.commit && (ticket.headSha ?? ticket.pr?.headSha) && ctx.mtEnv.commit !== (ticket.headSha ?? ticket.pr?.headSha)) {
       // MIANYANG-45:环境准入 —— dev 跑的不是票 HEAD,拒测重备
