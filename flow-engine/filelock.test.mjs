@@ -25,7 +25,7 @@ test("互斥:别人活着持锁时,等待超时抛错", () => {
   const dir = tmp();
   const lockFile = path.join(dir, "state.json.lock");
   const marker = path.join(dir, "held.marker");
-  // 真子进程持锁(同 CLI 场景:命令行含 script 路径),持 1.5s
+  // 真子进程持锁(同 CLI 场景:命令行含 script 路径);持 8s —— 全量跑负载下 parent 到 throws 可能超 1.5s(MIANYANG-59),finally 必 kill 不会拖慢测试
   const holder = path.join(dir, "holder.mjs");
   writeFileSync(
     holder,
@@ -33,7 +33,7 @@ test("互斥:别人活着持锁时,等待超时抛错", () => {
 import { writeFileSync } from "node:fs";
 acquireStateLock(${JSON.stringify(lockFile)});
 writeFileSync(${JSON.stringify(marker)}, "1");
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000);
 `,
   );
   const child = spawn(process.execPath, [holder], { stdio: "ignore" });
