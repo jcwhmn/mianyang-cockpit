@@ -308,7 +308,9 @@ test("S7-7 mt-<票>:审批后 prep(起 server/造数据/手测卡),通过后 cle
   assert.equal(env.spawns[0].sessionId, "mt-YPJ-40");
   assert.equal(env.spawns[0].cwd, wt);
   assert.match(env.spawns[0].prompt, /手测准备/);
-  assert.match(env.spawns[0].prompt, /起 server/);
+  // MIANYANG-45:票带分支/sha 时提示词为 pin+版本校验,不再只是「起 server」
+  assert.match(env.spawns[0].prompt, /pin 到 origin\/feat\/YPJ-40-x/);
+  assert.match(env.spawns[0].prompt, /api\/version/);
   assert.match(env.spawns[0].prompt, /造数据\(数据命名带 YPJ-40\)/);
   assert.match(env.spawns[0].prompt, /手测卡/);
   assert.equal(env.state.actions[mtPrepKey("YPJ-40")].state, "done");

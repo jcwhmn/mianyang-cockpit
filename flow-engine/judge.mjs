@@ -312,6 +312,12 @@ export function judgeTicket(ticket, ctx = {}) {
         ticket: num, substate: "mt-triage", priority: "P1", owner: "boss", action: "mt-prep-request",
         key: `mt-triage:${num}`, detail: "Manual Test 待分诊(缺省转 me)",
       }));
+    } else if (ctx.mtEnv?.commit && (ticket.headSha ?? ticket.pr?.headSha) && ctx.mtEnv.commit !== (ticket.headSha ?? ticket.pr?.headSha)) {
+      // MIANYANG-45:环境准入 —— dev 跑的不是票 HEAD,拒测重备
+      out.push(finding({
+        ticket: num, substate: "mt-stale-env", priority: "P1", owner: "boss", action: "mt-prep-request",
+        key: `mt-env:${num}:${ctx.mtEnv.commit.slice(0, 8)}`, detail: `dev 环境 commit ${ctx.mtEnv.commit.slice(0, 8)} ≠ 票 HEAD ${(ticket.headSha ?? ticket.pr?.headSha).slice(0, 8)}:拒测,mt-prep 需 rebase/rebuild`,
+      }));
     } else {
       out.push(finding({ ticket: num, substate: "mt-pending", priority: "P3", owner: "boss", detail: "手测卡已发,待测" }));
     }
@@ -421,6 +427,7 @@ export function judge(snapshot) {
     limits: snapshot.limits ?? {},
     wipLimit: snapshot.wipLimit ?? null,
     closeStepsDone: snapshot.closeStepsDone ?? null,
+    mtEnv: snapshot.mtEnv ?? null, // MIANYANG-45:dev 环境版本比对
     wipCount,
     now,
   };
