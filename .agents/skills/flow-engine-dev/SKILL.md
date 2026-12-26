@@ -73,14 +73,14 @@ node main.mjs --dry-run --once --verbose --only MIANYANG-x   # 只验你关心�
 - 改 spawn/计划任务：附「无可见窗口」的验证方法与结果。
 - `cli status`/真实 boss 不许你去跑（那是运行态）；用 dry-run 代替。
 
-## 4. 交票（In Review + open PR，不是 Done）
+## 4. 交票（建 PR 即自动进 In Review，不是 Done）
 
 ```bash
 git add -A && git commit -m "MIANYANG-N: <一句话>" && git push -u origin feat/MIANYANG-<N>-<slug>
 git ls-remote origin feat/MIANYANG-<N>-<slug>   # 回读 sha == 本地 HEAD
 gh pr create --base main --head feat/MIANYANG-<N>-<slug> --title "MIANYANG-N: <一句话>" --body-file <说明>
 $YZ items comment MIANYANG-N "<实现说明/验证/分支/PR 号>"
-$YZ items move MIANYANG-N "In Review"
+# 状态不手动改：pr_opened 自动推 In Review;branch_created→In Progress;pr_merged→Done
 ```
 - comment 多行走 API（`yz items comment` 只存首行）：
   ```bash

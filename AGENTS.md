@@ -26,7 +26,7 @@
 1. **立票**（yangzhou，项目 `MIANYANG`）：标题一句话；description = 来源/定位 + 需求目标 + `- [ ]` 验收清单；必带预估；挂在 `V3 FlowEngine` sprint（已开，`yz items show` 回读确认）。
 2. **文档先于代码**：口径写进 `D:/obsidian/projects/mianyang/flow-engine-*.md`（机制类）或 `cockpit-*.md`（驾驶舱类）。票写「要什么」，文档写「形状是什么」；不一致先改文档。
 3. **工作**：五步开工见 §3（取票 → 建分支 + 移状态 → worktree → 编码 → 建 PR），分支 `feat/MIANYANG-N-slug`，**不直接提交 main**。
-4. **收口**：push → `gh pr create` → 票面 comment（实现说明 + 验证结果 + 分支名 + PR 号）→ 票 move `In Review`。**PR 由执行者建，合并归统筹。** 更新 `.scratch/handoff/CURRENT.md`。
+4. **收口**：push → `gh pr create` → 票面 comment（实现说明 + 验证结果 + 分支名 + PR 号）。**状态不用手动改**：yangzhou 的 GitHub 集成按工作流规则自动流转（`branch_created`→In Progress、`pr_opened`→In Review、`pr_merged`→Done）。**PR 由执行者建，合并归统筹。** 更新 `.scratch/handoff/CURRENT.md`。
 
 ## 3. 五步开工（每张票必走，顺序不可换）
 
@@ -58,7 +58,7 @@ git push -u origin feat/MIANYANG-<N>-<slug>
 git ls-remote origin feat/MIANYANG-<N>-<slug>   # 回读 sha == 本地 HEAD
 gh pr create --base main --head feat/MIANYANG-<N>-<slug> \
   --title "MIANYANG-N: <一句话>" --body-file <PR 说明>
-$YZ items move MIANYANG-N "In Review"
+# 状态不用你改：pr_opened 事件自动把票推到 In Review（同理 branch_created→In Progress、pr_merged→Done）
 ```
 
 自检：`git branch --show-current` = `feat/MIANYANG-<N>-<slug>`；`yz items show` = In Progress + 指派自己 + 票面 gitRefs 非空。
@@ -75,8 +75,9 @@ cd flow-engine && node main.mjs --dry-run --once --verbose   # 装配自检，�
 
 ## 5. 状态与完成口径
 
-- 状态机：`To Do → In Progress → In Review → Done`（MIANYANG 无 QA/Manual Test 列）。
-- **你交的是 In Review + 一个 open PR**，不是 Done。PR 你建，合并归统筹（`merge-pr` 恒 never）。
+- 状态机：`To Do → In Progress → In Review → Done`（MIANYANG 无 QA/Manual Test 列），**流转由 GitHub 集成驱动，不手工 move**。
+- **你交的是 open PR（票面自动进 In Review）**，不是 Done。PR 你建，合并归统筹（`merge-pr` 恒 never）。
+- 建了 PR 但票面状态没动 → 先查票面 `gitRefs` 有没有分支/PR（没链上 = 分支不是 `yz items branch` 建的），再上报；**不要手补状态**。
 - 票面 comment 模板：
   ```
   实现说明：<改了什么，1-3 条>
