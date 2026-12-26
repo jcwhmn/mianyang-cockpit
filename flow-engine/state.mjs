@@ -7,7 +7,7 @@ export const AIRBORNE_TIMEOUT_MS = 10 * 60_000;
 export function emptyState() {
   return {
     version: 1, actions: {}, airborne: {}, failed: {}, threads: {}, signals: {}, counters: {}, asks: {},
-    seenStatus: {}, seenPrs: {}, streaks: {}, alertedFailed: {},
+    seenStatus: {}, seenPrs: {}, streaks: {}, alertedFailed: {}, sessions: {}, stallAlerted: {},
   };
 }
 
@@ -24,6 +24,8 @@ function normalizeState(raw) {
     signals: raw.signals ?? {},
     counters: raw.counters ?? {},
     asks: raw.asks ?? {},
+    sessions: raw.sessions ?? {},
+    stallAlerted: raw.stallAlerted ?? {},
   };
 }
 
