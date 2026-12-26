@@ -1,0 +1,8 @@
+node_modules/
+.next/cache/
+.next/dev/
+test-results/
+playwright-report/
+tsconfig.tsbuildinfo
+__tests__/
+e2e/
