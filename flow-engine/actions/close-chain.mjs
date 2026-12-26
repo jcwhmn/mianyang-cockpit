@@ -115,7 +115,15 @@ export async function closeChain(ctx) {
       if (!root || !path.resolve(wt.path).startsWith(path.resolve(root) + "-")) {
         return { skipped: `worktree 不在 worktreeRoot 下:${wt.path}` };
       }
-      await ctx.adapters.vcs.worktreeRemove(wt.path);
+      try {
+        await ctx.adapters.vcs.worktreeRemove(wt.path);
+      } catch (e) {
+        // MIANYANG-41:目录被会话/编辑器占用是暂时态 —— 跳过等释放,靠巡检下轮自动补跑;不当一次性失败变僵尸
+        if (/used by|占用|EBUSY|EPERM|EACCES|locked|access is denied/i.test(String(e.message ?? e))) {
+          return { skipped: `worktree 占用中,等释放后自动重试:${wt.path}` };
+        }
+        throw e;
+      }
       await ctx.adapters.vcs.worktreePrune();
       return { result: `removed ${wt.path}`, revert: `git worktree add ${wt.path} ${branch}`.trim() };
     },

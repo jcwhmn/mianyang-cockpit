@@ -166,6 +166,17 @@ export function judgeTicket(ticket, ctx = {}) {
         key: `cross-line:${num}:${ticket.pr.number}`, detail: "票 Done 但 PR 仍 OPEN",
       }));
     }
+    // MIANYANG-41:完成度巡检 —— Done+MERGED 但 closeChain 6 步不齐 → 补跑缺步(不依赖 branch/worktree 残留)
+    const doneSteps = ctx.closeStepsDone?.[ticket.pr?.number];
+    if (ticket.pr?.state === "MERGED" && Array.isArray(doneSteps) && doneSteps.length < 6) {
+      const missing = [1, 2, 3, 4, 5, 6].filter((s) => !doneSteps.includes(s));
+      out.push(finding({
+        ticket: num, substate: "merged-close", priority: "P1", owner: "aux", action: "close-chain",
+        key: closeChainKey(ticket.pr.number, missing[0]),
+        detail: `PR #${ticket.pr.number} 已合并但收尾缺步 ${missing.join(",")},补跑`,
+      }));
+      return out;
+    }
     if (ticket.pr?.state === "MERGED" && (ticket.branchExists || ticket.worktreeResidual)) {
       const step = ticket.branchExists ? 2 : 5;
       out.push(finding({
@@ -357,6 +368,15 @@ function judgeAlerts(snapshot, ctx) {
       detail: `${key} 失败 ${f.attempts ?? 1} 次:${String(f.error ?? "").slice(0, 160)}`,
     }));
   }
+  // MIANYANG-41:attempts 超限 → stuck,告警里带下一步做法,不再静默停摆
+  for (const key of a.stuckKeys ?? []) {
+    const f = snapshot.failed?.[key] ?? {};
+    out.push(finding({
+      scope: "global", ticket: f.ticket ?? null, substate: "action-stuck", priority: "P0", owner: "boss",
+      action: "alert", key: alertKey("alert", `stuck:${key}`, bucket),
+      detail: `${key} 已失败 ${f.attempts ?? "?"} 次(超限停摆):${String(f.error ?? "").slice(0, 120)} → 下一步:node cli.mjs boss reset ${key}`,
+    }));
+  }
   for (const key of a.recoveredKeys ?? []) {
     out.push(finding({
       scope: "global", ticket: null, substate: "action-recovered", priority: "P3", owner: "boss",
@@ -376,6 +396,7 @@ export function judge(snapshot) {
     stages,
     limits: snapshot.limits ?? {},
     wipLimit: snapshot.wipLimit ?? null,
+    closeStepsDone: snapshot.closeStepsDone ?? null,
     wipCount,
     now,
   };

@@ -196,3 +196,32 @@ test("AC7:ask/never 只列计划不执行", async () => {
   assert.equal(r.planned.find((p) => p.action === "rerun-ci").tier, "ask");
   assert.equal(ledgerLines(env.cfg.automation.ledgerFile).length, 0);
 });
+
+test("MIANYANG-41:⑤ worktree 被占用 → 跳过不落 failed,释放后下轮自动完成", async () => {
+  const env = setup();
+  const wtPath = `${env.worktreeRoot}-1`;
+  const ticket = { number: "YPJ-1", title: "t", itemId: "i1", status: "Done", branch: "feat/YPJ-1-x", parentItemId: null };
+  const snapshot = { tickets: [{ ...ticket, pr: { number: 9, state: "MERGED", headRefName: "feat/YPJ-1-x", headSha: "sha9" } }] };
+  const finding = { ticket: "YPJ-1", action: "close-chain", key: "close:9:5" };
+  const busyVcs = null; // 占用 stub 改为就地处 c1.adapters(见下)
+  const c1 = env.ctx(snapshot, { worktrees: [{ path: wtPath, branch: "feat/YPJ-1-x" }] });
+  // 就地覆盖 vcs(setup 的 ...extraCtx 会整体覆盖 adapters,不能从 extraCtx 传)
+  c1.adapters = {
+    ...c1.adapters,
+    vcs: {
+      ...c1.adapters.vcs,
+      worktreeRemove: async () => { throw new Error("fatal: 'x' is used by worktree / is being used by another process (EBUSY)"); },
+      worktreePrune: async () => { throw new Error("prune 不应在占用时被调"); },
+    },
+  };
+  const r1 = await executeActions([finding], c1);
+  assert.equal(r1.executed[0].status, "done", `整体不报 error:${r1.executed[0].error ?? ""}`);
+  assert.ok(env.logs.some((l) => l.includes("skip worktree 占用中")), "占用 → 跳过日志");
+  assert.equal(Object.keys(env.state.failed).length, 0, "不落 failed(不留僵尸)");
+  assert.ok(!ledgerLines(env.cfg.automation.ledgerFile).some((l) => l.includes("close:9:5")), "跳过不写台账(下次重跑)");
+
+  await executeActions([finding], env.ctx(snapshot, { worktrees: [{ path: wtPath, branch: "feat/YPJ-1-x" }] }));
+  const rows2 = ledgerLines(env.cfg.automation.ledgerFile).map((l) => JSON.parse(l));
+  const step5b = rows2.filter((x) => x.key === "close:9:5").pop();
+  assert.equal(step5b.result, `removed ${wtPath}`, "释放后重跑成功");
+});
