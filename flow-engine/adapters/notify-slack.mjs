@@ -75,7 +75,8 @@ export function createNotifier(cfg, deps = {}) {
       init.headers["content-type"] = "application/json; charset=utf-8";
       init.body = JSON.stringify(payload);
     }
-    const res = await fetchImpl(`https://slack.com/api/${method}`, init);
+    // MIANYANG-47:黑洞地址不能挂死整轮,与 vcs/tracker 同口径 30s
+    const res = await fetchImpl(`https://slack.com/api/${method}`, { ...init, signal: AbortSignal.timeout(30_000) });
     if (res && res.ok === false) throw new Error(`Slack ${method} HTTP ${res.status ?? "?"}`);
     const data = await res.json();
     if (!data?.ok) throw new Error(`Slack ${method} 失败:${data?.error ?? "unknown"}`);
@@ -97,6 +98,7 @@ export function createNotifier(cfg, deps = {}) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(30_000), // MIANYANG-47
     });
     if (res && res.ok === false) throw new Error(`Slack webhook HTTP ${res.status ?? "?"}`);
     return { ts: null, channel: null, via: "webhook" };

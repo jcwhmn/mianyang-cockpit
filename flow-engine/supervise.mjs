@@ -530,7 +530,8 @@ export async function tick(cfg, state, log, deps = {}) {
       state.stallAlertedAt = now;
       const ageMin = lastActivityMs ? ((now - lastActivityMs) / 60_000).toFixed(1) : "?";
       await alert(cfg, log, "停滞", [
-        `心跳日志 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});队列非空=${queueCount},尾部 idle 轮数=${idleCount}` +
+        // MIANYANG-47:此告警只在 pid 存活时到(死进程走重启路径),语义=「卡住」不是「死」
+        `boss 进程存活(pid=${livePid})但疑似卡住(如卡在外部调用):心跳日志 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});队列非空=${queueCount},尾部 idle 轮数=${idleCount}` +
           (errors.count > 0 ? `;尾部连续失败 ${errors.count} 轮,最近错误:${errors.lastError || "?"}` : ""),
       ]);
     }
