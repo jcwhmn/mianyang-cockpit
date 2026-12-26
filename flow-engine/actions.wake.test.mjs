@@ -389,3 +389,29 @@ test("S7-9 MIANYANG-37:spawn 起不来 → 落 failed + Slack 告警,不写 done
   assert.equal(env.state.failed[key], undefined);
   assert.ok(env.state.actions[key]);
 });
+
+// MIANYANG-60:重派(respawn: 键)不被 specStage 折叠 —— 原 wakeDevKey 已 done 也要能再 spawn
+test("MIANYANG-60:respawn finding(stage=spec-draft)原键已 done 仍重派,pid 换代", async () => {
+  const env = setup({
+    tickets: [wipTicket(663, { branchFiles: ["docs/spec/0001-x.md"] })],
+    worktrees: [{ path: `D:/code/yangzhou-wt-663`, branch: `feat/663-x` }],
+    state: (() => {
+      const s = emptyState();
+      s.actions["wake-dev:663:spec-draft:v2"] = { at: NOW, result: "spawned 旧" };
+      return s;
+    })(),
+  });
+  const { wakeDev } = await import("./actions/wake-dev.mjs");
+  const finding = {
+    ticket: 663, action: "wake-dev", stage: "spec-draft",
+    key: "respawn:dev-663:gen1", redeploy: true, detail: "会话已死亡",
+  };
+  const res = await wakeDev(env.ctx({ finding }));
+  assert.equal(res.status, "done");
+  assert.equal(env.spawns.length, 1, "respawn 不被 already-done 挡");
+  assert.ok(env.spawns[0].prompt.includes("接着做别重写"));
+  // 台账落了新 pid,且 done 键是 respawn 自身键
+  assert.ok(env.state.sessions["dev-663"], "台账换代");
+  const rows = ledgerLines(env.cfg.automation.ledgerFile).map((l) => JSON.parse(l));
+  assert.ok(rows.some((r) => String(r.key).startsWith("respawn:dev-663")), "done 落 respawn 键");
+});

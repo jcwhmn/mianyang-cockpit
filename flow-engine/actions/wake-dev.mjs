@@ -92,7 +92,9 @@ export async function wakeDev(ctx) {
     // MIANYANG-42:重派要带上下文 —— 盘上已有未提交实现,接着做别重写
     (finding.redeploy ? "\n注意:盘上已有未提交实现,接着做别重写" : "");
   const specStage = stage === "spec-draft" || stage === "revise-spec" || stage === "impl";
-  const key = finding.fromNext || specStage
+  // MIANYANG-60:重派(respawn: 键)不许被 specStage 折叠覆写,否则与首轮已 done 键撞车 → 永远 skip already-done
+  const isRespawn = String(finding.key ?? "").startsWith("respawn:");
+  const key = finding.fromNext || (specStage && !isRespawn)
     ? wakeDevKey(ticket.number, stage, round)
     : (finding.key ?? wakeDevKey(ticket.number, stage, round));
   let res;
