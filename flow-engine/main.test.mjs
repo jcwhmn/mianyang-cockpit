@@ -219,3 +219,36 @@ test("A6 MIANYANG-49:一轮 wake-dev 截断到 agent.maxSessions(其余暂缓,�
   assert.equal(anotherBossAlive({ automation: { boss: { lockFile: lock, script: "D:/expected/main.mjs" } } }), 0, "pid 复用不算在跑");
   assert.equal(anotherBossAlive({ automation: {} }), 0);
 });
+
+// MIANYANG-47:safeStep —— 单步外呼失败降级为 warning + fallback,不弃整轮
+test("MIANYANG-47:safeStep 失败降级记录 warning 并返回 fallback", async () => {
+  const { safeStep } = await import("./main.mjs");
+  const warnings = [];
+  const logs = [];
+  const ok = await safeStep((m) => logs.push(m), warnings, "stepA", async () => 42, "fb");
+  assert.equal(ok, 42);
+  assert.deepEqual(warnings, []);
+  const bad = await safeStep((m) => logs.push(m), warnings, "stepB", async () => { throw new Error("挂了"); }, "fb");
+  assert.equal(bad, "fb");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /stepB 失败/);
+  assert.match(logs[0], /\[warn\] stepB 失败/);
+});
+
+// MIANYANG-47:withRoundTimeout —— 卡死轮超时即返(roundTimeout 标记),迟到 reject 被吞
+test("MIANYANG-47:withRoundTimeout 超时打标,不触发 unhandled rejection", async () => {
+  const { withRoundTimeout } = await import("./main.mjs");
+  const stuck = new Promise(() => {});
+  const t0 = Date.now();
+  await assert.rejects(
+    withRoundTimeout(stuck, 30),
+    (e) => e.roundTimeout === true && Date.now() - t0 < 5_000,
+  );
+  // 迟到失败的轮(内部已写过 error 行)不再抛 unhandled
+  const late = new Promise((_, rej) => setTimeout(() => rej(new Error("迟到")), 60));
+  await assert.rejects(withRoundTimeout(late, 30), (e) => e.roundTimeout === true);
+  await new Promise((r) => setTimeout(r, 120));
+  // 正常轮直通;无超时(0)不设闸
+  assert.equal(await withRoundTimeout(Promise.resolve("ok"), 1_000), "ok");
+  assert.equal(await withRoundTimeout(Promise.resolve("ok"), 0), "ok");
+});

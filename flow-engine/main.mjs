@@ -331,6 +331,37 @@ export async function runOnce(args = {}) {
   }
 }
 
+/** MIANYANG-47:快照后的单步外呼失败降级为 warning + 置空,不弃整轮。 */
+export async function safeStep(log, warnings, name, fn, fallback) {
+  try {
+    return await fn();
+  } catch (e) {
+    const msg = `[warn] ${name} 失败(本轮降级跳过):${String(e?.message ?? e).slice(0, 300)}`;
+    log(msg);
+    warnings.push(msg);
+    return fallback;
+  }
+}
+
+/** MIANYANG-47:整轮护栏 —— 卡死轮超时即返,主循环补写 phase=timeout 行;迟到轮自己会补 error/done 行,吞掉迟到 reject 防 unhandled。 */
+export async function withRoundTimeout(round, timeoutMs) {
+  if (!timeoutMs || timeoutMs <= 0) return round;
+  let timer;
+  const gate = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      round.catch(() => {});
+      const e = new Error(`整轮超时 ${timeoutMs}ms,疑似卡在外部调用`);
+      e.roundTimeout = true;
+      reject(e);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([round, gate]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function writeCycle(cycleFile, record, log) {
   try {
     appendCycleLog(cycleFile, record);
@@ -374,7 +405,9 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
       if (!opts.dryRun) saveState(stateFile, st);
     },
   };
-  const signals = await consumeSignals(ctx);
+  // MIANYANG-47:三步各自降级为 warning + 置空,轮走到 writeCycle
+  const roundWarnings = [];
+  const signals = await safeStep(log, roundWarnings, "consumeSignals", () => consumeSignals(ctx), { consumed: [], planned: [] });
   const wakeFindings = planWakeFindings({ snapshot, state: st });
   // MIANYANG-42(S7 §2.6):会话存活看护,dry-run 纯计算不改 state
   const watchFindings = watchSessions({
@@ -388,8 +421,8 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   if (woke.dropped.length) {
     log(`[wake] 本轮并发上限 maxSessions=${cfg.agent?.maxSessions ?? 2},暂缓 ${woke.dropped.length} 条(下轮再起):${woke.dropped.map((f) => f.ticket).join(",")}`);
   }
-  const receipts = await pollAskReceipts(ctx);
-  const approved = await executeApprovedAsks(ctx);
+  const receipts = await safeStep(log, roundWarnings, "pollAskReceipts", () => pollAskReceipts(ctx), []);
+  const approved = await safeStep(log, roundWarnings, "executeApprovedAsks", () => executeApprovedAsks(ctx), []);
   const execution = await executeActions(woke.list, ctx);
   if (!opts.dryRun) saveState(stateFile, st);
   log(
@@ -438,7 +471,7 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
       approved,
       signals: { consumed: signals.consumed.length, planned: signals.planned.length },
       woken: { dev: devCount, mt: mtCount },
-      warnings: snapshot.warnings ?? [],
+      warnings: [...(snapshot.warnings ?? []), ...roundWarnings],
       ...(opts.logDetail === "full"
         ? { findingsDetail: findings.map((f) => ({ ticket: f.ticket ?? null, substate: f.substate, tier: f.tier, action: f.action ?? null, key: f.key ?? null })) }
         : {}),
@@ -505,11 +538,23 @@ async function main() {
     return;
   }
   const intervalMs = opts.intervalMs ?? cfg.automation?.supervise?.intervalMs ?? DEFAULT_INTERVAL_MS;
+  // MIANYANG-47:整轮超时(默认 5min;正常轮 12-15s,外呼自身超时 ≤2min)
+  const roundTimeoutMs = cfg.automation?.boss?.roundTimeoutMs ?? 300_000;
   writeBossLock(cfg);
   for (;;) {
+    const startedMs = Date.now();
     try {
-      await runOnce({ cfg, adapters, opts });
+      await withRoundTimeout(runOnce({ cfg, adapters, opts }), roundTimeoutMs);
     } catch (e) {
+      if (e.roundTimeout && !opts.dryRun) {
+        writeCycle(resolveCycleFile(cfg, resolveStateFile(cfg)), {
+          ts: new Date().toISOString(),
+          project: cfg.project,
+          phase: "timeout",
+          ms: Date.now() - startedMs,
+          error: String(e?.message ?? e).slice(0, 300),
+        }, console.log);
+      }
       console.error(`[flow] 本轮失败:${e.message ?? e}`);
     }
     await sleep(intervalMs);
