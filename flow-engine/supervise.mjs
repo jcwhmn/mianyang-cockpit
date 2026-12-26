@@ -19,7 +19,7 @@ export function stateFileFor(logFile) {
 }
 
 export function loadSuperviseState(file) {
-  const empty = { restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: false, limitAlerted: false, adoptedAt: 0 };
+  const empty = { restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: false, limitAlerted: false, stallAlertedAt: 0, limitAlertedAt: 0, adoptedAt: 0 };
   try {
     const j = JSON.parse(readFileSync(file, "utf8"));
     return {
@@ -28,6 +28,8 @@ export function loadSuperviseState(file) {
       spawnedAt: Number.isFinite(Number(j.spawnedAt)) ? Number(j.spawnedAt) : 0,
       stallAlerted: Boolean(j.stallAlerted),
       limitAlerted: Boolean(j.limitAlerted),
+      stallAlertedAt: Number(j.stallAlertedAt) || 0,
+      limitAlertedAt: Number(j.limitAlertedAt) || 0,
       adoptedAt: Number.isFinite(Number(j.adoptedAt)) ? Number(j.adoptedAt) : 0,
     };
   } catch {
@@ -46,6 +48,8 @@ export function saveSuperviseState(file, state, { dryRun = false } = {}) {
       spawnedAt: state.spawnedAt || 0,
       stallAlerted: Boolean(state.stallAlerted),
       limitAlerted: Boolean(state.limitAlerted),
+      stallAlertedAt: state.stallAlertedAt || 0,
+      limitAlertedAt: state.limitAlertedAt || 0,
       adoptedAt: state.adoptedAt || 0,
       updatedAt: new Date().toISOString(),
     };
@@ -215,6 +219,7 @@ export function loadConfig(opts = {}) {
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const configPath = path.resolve(scriptDir, opts.config || "project.yangzhou.yaml");
   const root = parseYamlSubset(readFileSync(configPath, "utf8"));
+  const notify = root.notify ?? null;
   const auto = root.automation ?? {};
   const sup = auto.supervise ?? {};
   const probe = sup.queueProbe ?? {};
@@ -234,6 +239,7 @@ export function loadConfig(opts = {}) {
       : (isBoss ? boss.logFile : sup.logFile) || path.join("D:/data/mianyang/flow", root.project || "project", `supervise-${name}.log`);
   return {
     name,
+    notify,
     script,
     cwd,
     lockFile: opts.lockFile
@@ -338,7 +344,11 @@ async function probeQueue(probe) {
   }
 }
 
-async function sendSlack(webhookFile, text, log) {
+// MIANYANG-54:告警只发一次 = Slack 被忽略/发送失败就永远没人知道;改为每小时复报,恢复时复位
+const RE_ALERT_MS = 60 * 60_000;
+const shouldReAlert = (state, flag, now) => !state[flag] || now - (state[`${flag}At`] || 0) >= RE_ALERT_MS;
+
+async function sendSlack(webhookFile, text, log, notifyCfg = null) {
   // MIANYANG-48:测试进程护栏 —— 测试环境一律不发网络,防夹具误触生产告警
   if (process.env.FLOW_ENGINE_TEST) {
     log("slack skipped:FLOW_ENGINE_TEST=1(测试护栏)");
@@ -365,8 +375,32 @@ async function sendSlack(webhookFile, text, log) {
     return true;
   } catch (e) {
     log(`slack failed:${e.message ?? e}`);
-    return false;
   }
+  // MIANYANG-54:单一通道 = webhook 挂了告警就静默;失败后走 bot token 第二通道
+  try {
+    const tokenFile = notifyCfg?.tokenFile;
+    const channel = notifyCfg?.channelOps;
+    if (tokenFile && channel && existsSync(tokenFile)) {
+      const parsed = JSON.parse(readFileSync(tokenFile, "utf8"));
+      if (parsed?.botToken) {
+        const r = await fetch("https://slack.com/api/chat.postMessage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${parsed.botToken}` },
+          body: JSON.stringify({ channel, text }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data = await r.json().catch(() => null);
+        if (data?.ok) {
+          log("slack sent via bot token(第二通道)");
+          return true;
+        }
+        log(`slack bot-token fallback failed:${data?.error ?? "unknown"}`);
+      }
+    }
+  } catch (e) {
+    log(`slack bot-token fallback failed:${e.message ?? e}`);
+  }
+  return false;
 }
 
 function spawnChild(cfg) {
@@ -396,7 +430,7 @@ async function alert(cfg, log, conclusion, detailLines) {
     console.log(text);
     return;
   }
-  await sendSlack(cfg.webhookFile, text, log);
+  await sendSlack(cfg.webhookFile, text, log, cfg.notify);
 }
 
 const fmtTime = (ms) => new Date(ms).toISOString().slice(11, 19);
@@ -433,8 +467,9 @@ export async function tick(cfg, state, log, deps = {}) {
     const gate = restartGate(state.restartTimes, now, cfg);
     state.restartTimes = gate.recent;
     if (!gate.allow) {
-      if (!state.limitAlerted) {
+      if (shouldReAlert(state, "limitAlerted", now)) {
         state.limitAlerted = true;
+        state.limitAlertedAt = now;
         await alert(cfg, log, `重启超限(>=${cfg.maxRestartsPerHour}/小时)`, [
           `上一 pid: ${lock.pid || 0};窗口内重启: ${gate.recent.map(fmtTime).join(", ")}`,
         ]);
@@ -490,8 +525,9 @@ export async function tick(cfg, state, log, deps = {}) {
   const staleMs = cfg.staleMinutes * 60_000;
   const stalled = isStalled({ lastActivityMs, now, staleMs, queueNonEmpty, idleCount, idleRounds: cfg.idleRounds });
   if (stalled) {
-    if (!state.stallAlerted) {
+    if (shouldReAlert(state, "stallAlerted", now)) {
       state.stallAlerted = true;
+      state.stallAlertedAt = now;
       const ageMin = lastActivityMs ? ((now - lastActivityMs) / 60_000).toFixed(1) : "?";
       await alert(cfg, log, "停滞", [
         `心跳日志 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});队列非空=${queueCount},尾部 idle 轮数=${idleCount}` +

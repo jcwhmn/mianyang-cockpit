@@ -238,6 +238,42 @@ test("S5-5:ask 发卡幂等 + 缺 revert 升 never + dryRun 零副作用", async
   assert.ok(!env.sent[1].text.includes("#2 同意"));
 });
 
+test("MIANYANG-54:发卡失败标记 sendFailed,下轮重发;成功后不复发", async () => {
+  const env = lifecycleEnv();
+  const find = {
+    ticket: "YPJ-9",
+    substate: "fallback-done",
+    action: "fallback-done",
+    key: "fallback-done:YPJ-9:abc123",
+    detail: "PR 已合并但 webhook 未推 Done",
+  };
+  let fail = true;
+  const flaky = {
+    async send(msg) {
+      if (fail) throw new Error("Slack 503");
+      return { ok: true, ts: "900.1", channel: "C_ACT" };
+    },
+    async fetchThread() {
+      return [];
+    },
+  };
+  const badCtx = () => ({ ...env.ctx(), adapters: { ...env.ctx().adapters, notifier: flaky } });
+
+  const r1 = await executeActions([find], badCtx());
+  assert.equal(r1.cards.length, 1, "失败也建卡(状态 pending),不静默丢");
+  assert.equal(env.state.asks[find.key].sendFailed, true);
+  assert.equal(env.state.asks[find.key].messageTs, null);
+
+  fail = false;
+  const r2 = await executeActions([find], badCtx());
+  assert.equal(r2.cards.length, 1, "下轮重发成功");
+  assert.equal(env.state.asks[find.key].sendFailed, undefined);
+  assert.equal(env.state.asks[find.key].messageTs, "900.1");
+
+  const r3 = await executeActions([find], badCtx());
+  assert.equal(r3.cards.length, 0, "成功后不再重发");
+});
+
 test("S5-6:超 4h 提醒一次、8h 升级一次(MIANYANG-53),不自动执行,票面不变", async () => {
   const env = lifecycleEnv();
   const find = {

@@ -113,7 +113,8 @@ async function handleAskFindings(findings, ctx) {
     }
     const revert = revertForFinding(f, ctx.cfg);
     const { ask, created } = registerAsk(ctx.state, f, { tier, revert, now: ctx.now, timeoutHours });
-    if (!created) {
+    // MIANYANG-54:上次发送失败的卡片这轮重发,不能当「已发」跳过
+    if (!created && !ask.sendFailed) {
       ctx.log?.(`[${ask.tier === "never" ? "never" : "ask "}] ${ask.key} 卡片已发 #${ask.id}(${ask.state}) skip`);
       continue;
     }
@@ -133,8 +134,11 @@ async function handleAskFindings(findings, ctx) {
         const res = await notifier.send({ ticket: ask.ticket, category: "action", text, state: ctx.state });
         ask.messageTs = res?.ts ?? null;
         ask.channel = res?.channel ?? null;
+        delete ask.sendFailed;
       } catch (e) {
-        ctx.log?.(`[warn] 卡片发送失败 ${ask.key}:${e.message ?? e}`);
+        // MIANYANG-54:发送失败要留痕并下轮重试;Slack 一挂决策链就断,不能只 warn 后当已发
+        ask.sendFailed = true;
+        ctx.log?.(`[error] 卡片发送失败(已标记重发) ${ask.key}:${e.message ?? e}`);
       }
     }
     ctx.saveState?.();

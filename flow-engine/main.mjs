@@ -455,6 +455,13 @@ async function main() {
   const argv = parseCliArgs(process.argv.slice(2));
   const opts = { ...argv, dryRun: argv.dryRun || process.env.FLOW_DRY === "1" };
   const cfg = loadConfig(opts.config);
+  // MIANYANG-54:缺频道/未知 category 以前到发送时才 throw、再被上层 catch 降级成 warning;改为启动时校验,直接拒启
+  if (!opts.dryRun && !process.env.FLOW_ENGINE_TEST) {
+    const need = { channelActions: ["action", "flow"], channelOps: ["alert"], channelStats: ["stats"] };
+    for (const [key, cats] of Object.entries(need)) {
+      if (!cfg.notify?.[key]) throw new Error(`notify 配置缺 ${key}(category=${cats.join("/")});发卡/告警会静默丢失,拒绝启动`);
+    }
+  }
   if (!opts.once) {
     const alive = anotherBossAlive(cfg);
     if (alive) {
