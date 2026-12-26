@@ -12,6 +12,8 @@ import {
   hourBucket,
   dayBucket,
   mtCleanKey,
+  mtExecKey,
+  mtRebackKey,
   proposalKey,
   qaRunKey,
   reworkKey,
@@ -297,6 +299,7 @@ export function judgeTicket(ticket, ctx = {}) {
 
   if (status === stages.manual) {
     const passed = comments.some((c) => bodyOf(c).trim() === "通过");
+    const failComment = comments.find((c) => /(^|[^:])失败[:：]/.test(bodyOf(c)) && !/\[QA Runner\]/.test(bodyOf(c)));
     if (passed) {
       out.push(finding({
         ticket: num, substate: "mt-pass", priority: "P1", owner: "aux", action: "create-pr",
@@ -306,6 +309,13 @@ export function judgeTicket(ticket, ctx = {}) {
       out.push(finding({
         ticket: num, substate: "mt-clean", priority: "P2", owner: "准备会话", action: "mt-clean",
         key: mtCleanKey(num), detail: "手测通过后清理",
+      }));
+    } else if (failComment) {
+      // MIANYANG-44:手测失败走 reback —— 票回派开发者,不让人猜
+      out.push(finding({
+        ticket: num, substate: "mt-reback", priority: "P1", owner: "developer", action: "mt-reback",
+        key: mtRebackKey(num, ticket.headSha ?? ticket.pr?.headSha ?? "nosha"),
+        detail: `手测失败:回派开发者 ${bodyOf(failComment).slice(0, 120)}`,
       }));
     } else if (!commentHas(comments, /已准备/) && !commentHas(comments, /mt-prep/)) {
       out.push(finding({
@@ -319,7 +329,12 @@ export function judgeTicket(ticket, ctx = {}) {
         key: `mt-env:${num}:${ctx.mtEnv.commit.slice(0, 8)}`, detail: `dev 环境 commit ${ctx.mtEnv.commit.slice(0, 8)} ≠ 票 HEAD ${(ticket.headSha ?? ticket.pr?.headSha).slice(0, 8)}:拒测,mt-prep 需 rebase/rebuild`,
       }));
     } else {
-      out.push(finding({ ticket: num, substate: "mt-pending", priority: "P3", owner: "boss", detail: "手测卡已发,待测" }));
+      // MIANYANG-44:已准备后不再纯等待 —— 派手测执行会话(tier 由 policy 定,auto 即无人值守)
+      const sha = String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8);
+      out.push(finding({
+        ticket: num, substate: "mt-pending", priority: "P2", owner: "boss", action: "mt-exec",
+        key: mtExecKey(num, sha), detail: `手测卡已发,派执行会话跑验证清单(env sha ${ctx.mtEnv?.commit?.slice(0, 8) ?? "?"})`,
+      }));
     }
     return out;
   }
