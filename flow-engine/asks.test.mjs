@@ -229,13 +229,14 @@ test("S5-5:ask 发卡幂等 + 缺 revert 升 never + dryRun 零副作用", async
     key: "cross-line-status:YPJ-7",
     detail: "双真相源错位",
   };
-  assert.equal(revertForFinding(noRevert, env.cfg), "");
+  // MIANYANG-46:cross-line-status 有了回灌实现 + revert,不再升 never
+  assert.equal(revertForFinding(noRevert, env.cfg), 'yz items move YPJ-7 "Done"(确认 PR 已合后)');
   await executeActions([noRevert], env.ctx());
   const ask2 = env.state.asks[noRevert.key];
-  assert.equal(ask2.tier, "never");
-  assert.equal(ask2.state, "never");
-  assert.match(env.sent[1].text.split("\n")[0], /^\[#2\] never\s+cross-line-status/);
-  assert.ok(!env.sent[1].text.includes("#2 同意"));
+  assert.equal(ask2.tier, "ask");
+  assert.equal(ask2.state, "pending");
+  assert.match(env.sent[1].text.split("\n")[0], /^\[#2\] ask\s+cross-line-status/);
+  assert.ok(env.sent[1].text.includes("#2 同意"));
 });
 
 test("MIANYANG-54:发卡失败标记 sendFailed,下轮重发;成功后不复发", async () => {
