@@ -152,6 +152,16 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       merged.status === wipName && branch
         ? (await tryCall(() => vcs.branchFiles(branch), warnings, `vcs.branchFiles ${item.number}`)) ?? []
         : [];
+    // MIANYANG-38:spec 卡正文要摘要+路径 —— best effort 读分支上的 spec 文件(读不到不阻断)
+    const specPath = branchFiles.find((f) => /^docs\/spec\/.+\.md$/.test(String(f))) ?? null;
+    merged.specDraft = specPath && branch
+      ? {
+          path: specPath,
+          branch,
+          sha: merged.headSha ?? null,
+          content: await tryCall(() => vcs.branchFileContent(branch, specPath, 4096), warnings, `vcs.branchFileContent ${item.number}`) ?? null,
+        }
+      : null;
     const sigState = state?.signals?.[merged.number];
     const specRound = Number(sigState?.specRound ?? 1);
     const spec = merged.spec ?? {

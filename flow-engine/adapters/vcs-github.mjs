@@ -177,5 +177,16 @@ export function createVcs(cfg, deps = {}) {
         return [];
       }
     },
+    // MIANYANG-38:spec 卡要展示摘要,读分支上的 spec 文件(截断到 maxBytes,防全文失控)
+    async branchFileContent(branch, filePath, maxBytes = 4096) {
+      if (!repoRoot || !branch || !filePath) return null;
+      try {
+        const r = await exec("git", ["-C", repoRoot, "show", `${branch}:${filePath}`]);
+        const out = String(r.stdout);
+        return out.length > maxBytes ? out.slice(0, maxBytes) : out;
+      } catch {
+        return null;
+      }
+    },
   };
 }

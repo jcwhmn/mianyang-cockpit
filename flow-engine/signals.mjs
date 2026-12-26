@@ -91,7 +91,7 @@ export function resolveOriginalDeveloper(activity, { wipName = "In Progress" } =
 
 const seenIdOf = (sig) => `${sig.source === "comment" ? "c" : "s"}:${sig.id}`;
 
-function markSpecApproved(state, ticket, round, sig, now) {
+export function markSpecApproved(state, ticket, round, sig, now) {
   state.actions ??= {};
   const key = specKey(ticket, round);
   if (state.actions[key]?.state === "done") return false;
