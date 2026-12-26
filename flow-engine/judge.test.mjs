@@ -22,10 +22,50 @@ test("J1:To Do 未派工/无 sprint/blocked/overdue/ready", () => {
     ticket({ number: "YPJ-2", assignee: "老大", sprintId: "s1", blocked: true, overdue: true }),
     ticket({ number: "YPJ-3", assignee: "老大", sprintId: "s1" }),
   ], { wipCount: 0 }));
-  assert.deepEqual(substates(f.filter((x) => x.ticket === "YPJ-1")), ["unassigned", "no-sprint"]);
+  assert.deepEqual(substates(f.filter((x) => x.ticket === "YPJ-1")), ["ready", "unassigned", "no-sprint"]);
+  const dispatchF = f.find((x) => x.ticket === "YPJ-1" && x.substate === "ready");
+  assert.equal(dispatchF.action, "dispatch", "看板序冠军挂 dispatch(MIANYANG-65)");
+  assert.equal(dispatchF.key, "dispatch:YPJ-1");
   assert.equal(f.find((x) => x.ticket === "YPJ-2" && x.substate === "blocked").priority, "P4");
   assert.ok(f.find((x) => x.ticket === "YPJ-2" && x.substate === "overdue"));
   assert.deepEqual(substates(f.filter((x) => x.ticket === "YPJ-3")), ["ready"]);
+  assert.equal(f.find((x) => x.ticket === "YPJ-3" && x.substate === "ready").action, null, "非冠军不重复派");
+});
+
+test("J1b MIANYANG-65:自动派活守卫 —— blockedBy/boardOrder/有分支/WIP 满", () => {
+  // blockedBy 非空不派,冠军落到次序票
+  const f1 = judge(base([
+    ticket({ number: "YPJ-10", boardOrder: 1, blockedBy: ["MIANYANG-64"] }),
+    ticket({ number: "YPJ-11", boardOrder: 2 }),
+  ], { wipCount: 0 }));
+  assert.equal(f1.find((x) => x.action === "dispatch")?.ticket, "YPJ-11");
+  // boardOrder 决定冠军(null 沉底)
+  const f2 = judge(base([
+    ticket({ number: "YPJ-20" }),
+    ticket({ number: "YPJ-21", boardOrder: 5 }),
+  ], { wipCount: 0 }));
+  assert.equal(f2.find((x) => x.action === "dispatch")?.ticket, "YPJ-21");
+  // 有分支/有 worktree 的不进候选
+  const f3 = judge(base([
+    ticket({ number: "YPJ-30", branch: "feat/YPJ-30-dev" }),
+    ticket({ number: "YPJ-31", worktreeResidual: true }),
+    ticket({ number: "YPJ-32" }),
+  ], { wipCount: 0 }));
+  assert.equal(f3.find((x) => x.action === "dispatch")?.ticket, "YPJ-32");
+  // WIP 满时不派
+  const f4 = judge(base([ticket({ number: "YPJ-40" })], { wipCount: 2 }));
+  assert.equal(f4.find((x) => x.action === "dispatch"), undefined);
+});
+
+test("J1c MIANYANG-65:spec-draft 只在「有 worktree + 分支无 spec/实现」时出", () => {
+  const mk = (extra) => ticket({ status: "In Progress", assignee: "老大", branch: "feat/x", comments: [], spec: { round: 1, approved: false, hasSpecCommit: false, hasImplCommit: false }, ...extra });
+  const yes = judge(base([mk({ worktreeResidual: true })]));
+  const d = yes.find((x) => x.substate === "spec-draft");
+  assert.ok(d, "命中应报 spec-draft");
+  assert.equal(d.action, "wake-dev");
+  assert.equal(d.stage, "spec-draft");
+  assert.equal(judge(base([mk({ worktreeResidual: false })])).find((x) => x.substate === "spec-draft"), undefined, "无 worktree 不报");
+  assert.equal(judge(base([mk({ worktreeResidual: true, spec: { round: 1, approved: false, hasSpecCommit: true, hasImplCommit: false } })])).find((x) => x.substate === "spec-draft"), undefined, "已有 spec 走 spec-pending-review 不报");
 });
 
 test("J2:To Do WIP 已满 → wip-full", () => {
