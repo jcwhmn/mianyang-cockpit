@@ -361,3 +361,30 @@ test("S5-8:runOnce dryRun 零 Slack 发送/零 state/零台账(含 ask 卡路径
   assert.ok(res.execution.planned.some((p) => p.action === "proposal" || p.action === "digest") || res.findings.length > 0);
   assert.ok(logs.join("\n").includes("卡片 planned"));
 });
+
+test("MIANYANG-43:无 snapshot 即时执行显式 pending,不静默 skipped;有 snapshot 正常执行", async () => {
+  const env = lifecycleEnv();
+  const find = {
+    ticket: "YPJ-7",
+    action: "fallback-done",
+    key: "fallback:YPJ-7",
+    substate: "green-ready",
+    detail: "PR 已合并但 webhook 未推 Done",
+  };
+  await executeActions([find], env.ctx());
+  const ask = env.state.asks[find.key];
+  ask.state = "approved";
+
+  // 无 snapshot:状态不得静默变 skipped/error,应显式 pending
+  const noSnap = await executeApprovedAsks(env.ctx({ snapshot: null }));
+  assert.equal(noSnap.length, 1);
+  assert.equal(noSnap[0].status, "skipped");
+  assert.equal(noSnap[0].pending, true, "必须带 pending 标记供 CLI 输出「待下轮」");
+  assert.equal(ask.state, "approved", "无 snapshot 时保持 approved,下轮 boss cycle 自动重试");
+
+  // 有 snapshot:正常执行
+  const exec = await executeApprovedAsks(env.ctx());
+  assert.equal(exec.length, 1);
+  assert.equal(exec[0].status, "done");
+  assert.equal(ask.state, "executed");
+});

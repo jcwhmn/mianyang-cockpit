@@ -41,7 +41,7 @@ export function parseBossArgs(argv) {
   return out;
 }
 
-function makeCtx({ cfg, adapters, state, log, opts = {} }) {
+function makeCtx({ cfg, adapters, state, log, opts = {}, snapshot = null }) {
   return {
     ...adapters,
     adapters,
@@ -49,6 +49,7 @@ function makeCtx({ cfg, adapters, state, log, opts = {} }) {
     opts,
     dryRun: Boolean(opts.dryRun),
     state,
+    snapshot,
     ledgerFile: resolveLedgerFile(cfg, resolveStateFile(cfg)),
     now: Date.now(),
     log,
@@ -137,9 +138,16 @@ async function verbDecide(cfg, verb, ids) {
   saveState(resolveStateFile(cfg), state);
   if (verb === "ok") {
     const adapters = createLiveAdapters(cfg);
-    const ctx = makeCtx({ cfg, adapters, state, log: line });
+    // MIANYANG-43:即时执行与 cycle 同构,必须带 snapshot,否则动作拿不到票静默 skipped
+    let snapshot = null;
+    try {
+      snapshot = await buildSnapshot({ cfg, ...adapters, opts: { only: null }, state });
+    } catch (e) {
+      line(`[warn] snapshot 获取失败(${e.message ?? e}),动作将待下一轮执行`);
+    }
+    const ctx = makeCtx({ cfg, adapters, state, log: line, snapshot });
     const executed = await executeApprovedAsks(ctx);
-    for (const e of executed) line(`#${e.id} ${e.action} → ${e.status}`);
+    for (const e of executed) line(`#${e.id} ${e.action} → ${e.status}${e.pending ? "(待下轮)" : ""}`);
   }
   return finish(verb, { ok: true, ids: changed });
 }
