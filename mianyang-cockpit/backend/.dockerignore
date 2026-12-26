@@ -1,0 +1,8 @@
+# 注意:api/build/libs 下的 bootJar 是构建上下文的一部分,不能排
+target/
+.gradle/
+**/build/tmp/
+**/build/classes/
+**/build/resources/
+**/bin/
+*.db

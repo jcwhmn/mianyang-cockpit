@@ -1,0 +1,32 @@
+# mianyang-cockpit 容器编排(MIANYANG-62)
+# sqlite 单写者:只有 backend 挂 DB;宿主路径按本机实际改
+services:
+  backend:
+    build: ./backend
+    image: mianyang-cockpit-backend
+    container_name: mianyang-cockpit-backend
+    ports:
+      - "8090:8090"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:sqlite:/data/mianyang/mianyang.db
+      MIANYANG_SESSION_DIR: /sessions
+      MIANYANG_FLOW_DIR: /data/mianyang/flow
+      MIANYANG_QA_INDEX_FILE: /qa-runs/index.jsonl
+    volumes:
+      - D:/data/mianyang:/data/mianyang
+      - C:/Users/Administrator/.pi/agent/sessions:/sessions:ro
+      - D:/code/yangzhou-qa/.qa-runs:/qa-runs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/8090' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build: ./frontend
+    image: mianyang-cockpit-frontend
+    container_name: mianyang-cockpit-frontend
+    depends_on:
+      - backend
+    ports:
+      - "3100:3100"
