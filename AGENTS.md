@@ -25,30 +25,43 @@
 
 1. **立票**（yangzhou，项目 `MIANYANG`）：标题一句话；description = 来源/定位 + 需求目标 + `- [ ]` 验收清单；必带预估；挂在 `V3 FlowEngine` sprint（已开，`yz items show` 回读确认）。
 2. **文档先于代码**：口径写进 `D:/obsidian/projects/mianyang/flow-engine-*.md`（机制类）或 `cockpit-*.md`（驾驶舱类）。票写「要什么」，文档写「形状是什么」；不一致先改文档。
-3. **工作**：开工三件套见 §3，分支 `feat/MIANYANG-N-slug`，**不直接提交 main**。
-4. **收口**：push → 票面 comment（实现说明 + 验证结果 + 分支名）→ 票 move `In Review`；PR 由统筹 agent 建/审/合。更新 `.scratch/handoff/CURRENT.md`。
+3. **工作**：五步开工见 §3（取票 → 建分支 + 移状态 → worktree → 编码 → 建 PR），分支 `feat/MIANYANG-N-slug`，**不直接提交 main**。
+4. **收口**：push → `gh pr create` → 票面 comment（实现说明 + 验证结果 + 分支名 + PR 号）→ 票 move `In Review`。**PR 由执行者建，合并归统筹。** 更新 `.scratch/handoff/CURRENT.md`。
 
-## 3. 开工三件套（每张票必走，顺序不可换）
+## 3. 五步开工（每张票必走，顺序不可换）
+
+> 用户 2026-12-27 拍板。**执行序 = ① → ③ → ② → ④ → ⑤**：第 2 步的建分支必须发生在第 3 步的 worktree 里，因为 `yz items branch` 会建 GitHub 远端分支并在**当前目录** `fetch + switch`。在主 checkout 上建分支 = 主 checkout 被切走 = 串线（2026-12-26 实锤两次）。
 
 ```bash
-# ① 认领（票已指派给你 → 跳过；无指派 → yz assign MIANYANG-N 老大|老二）
-C:/Users/Administrator/bin/yz.cmd items show MIANYANG-N     # 回读：状态/指派/sprint
+YZ=C:/Users/Administrator/bin/yz.cmd
 
-# ② 起 worktree（主 checkout D:/code/mianyang 保持 main 干净，绝不在主 checkout 上开发）
+# ① 取票（没有指派 → 第一步就把票指派给自己）
+node D:/code/yangzhou/script/next-work.mjs --as 老大 --repo jcwhmn/mianyang-cockpit   # 七源扫描
+$YZ items show MIANYANG-N                    # 回读：状态/指派/sprint
+$YZ assign MIANYANG-N 老大                   # 未指派才做（老二填 老二）
+$YZ items assign MIANYANG-N "V3 FlowEngine"  # 无 sprint 才做
+
+# ③ worktree（必须先于 ②；主 checkout D:/code/mianyang 恒 main 干净）
 cd D:/code/mianyang && git fetch origin main
 git worktree add --detach D:/code/mianyang-wt-<N> origin/main
 cd D:/code/mianyang-wt-<N>
 
-# ③ 在 worktree 里建 GitHub 分支（禁 git checkout -b —— 票面 gitRefs 会空，断链）
-C:/Users/Administrator/bin/yz.cmd items branch MIANYANG-<N> feat/MIANYANG-<N>-<slug> --base main
+# ② 建分支 + 移状态（在 worktree 里跑；禁 git checkout -b —— 票面 gitRefs 会空）
+$YZ items branch MIANYANG-<N> feat/MIANYANG-<N>-<slug> --base main
+$YZ items move MIANYANG-<N> "In Progress"    # 建完分支立刻做
 
-# ④ 移状态（自动，建完分支立刻做）
-C:/Users/Administrator/bin/yz.cmd items move MIANYANG-<N> "In Progress"
+# ④ 编码 + 验证（只在 worktree 里改）
 
-# ⑤ 在 worktree 里编码 + 验证
+# ⑤ 建 PR
+git add -A && git commit -m "MIANYANG-N: <一句话>"
+git push -u origin feat/MIANYANG-<N>-<slug>
+git ls-remote origin feat/MIANYANG-<N>-<slug>   # 回读 sha == 本地 HEAD
+gh pr create --base main --head feat/MIANYANG-<N>-<slug> \
+  --title "MIANYANG-N: <一句话>" --body-file <PR 说明>
+$YZ items move MIANYANG-N "In Review"
 ```
 
-为什么 worktree 要先建：`yz items branch` 的 git 动作**作用于当前目录**；在主 checkout 跑会把主 checkout 切到功能分支，导致串线（2026-12-26 实锤两次）。
+自检：`git branch --show-current` = `feat/MIANYANG-<N>-<slug>`；`yz items show` = In Progress + 指派自己 + 票面 gitRefs 非空。
 
 ## 4. 验证（声称完成前必须跑）
 
@@ -63,12 +76,13 @@ cd flow-engine && node main.mjs --dry-run --once --verbose   # 装配自检，�
 ## 5. 状态与完成口径
 
 - 状态机：`To Do → In Progress → In Review → Done`（MIANYANG 无 QA/Manual Test 列）。
-- **你交的是 In Review**，不是 Done。Done/合并归统筹。
+- **你交的是 In Review + 一个 open PR**，不是 Done。PR 你建，合并归统筹（`merge-pr` 恒 never）。
 - 票面 comment 模板：
   ```
   实现说明：<改了什么，1-3 条>
   验证：node --test 全绿（N 项）；dry-run 显示 <票> substate=<x>
   分支：feat/MIANYANG-N-slug（已 push）
+  PR：#<n>（open，待统筹合并）
   未做/风险：<有就写，没有写「无」>
   ```
 
