@@ -1,6 +1,6 @@
 ---
 name: flow-engine-dev
-description: mianyang flow-engine 的一张票怎么干（开工三件套 / worktree / yz 分支 / 状态 / 测试 / 交票）。当票属于 MIANYANG 项目、且标题是 flow-engine:* 或改动在 D:/code/mianyang/flow-engine 下时使用。触发：「flow-engine 票」「MIANYANG-6x」「boss 动作」「judge/policy/actions」「开工三件套」「新建 action」。
+description: mianyang flow-engine 的一张票怎么干（五步开工:取票 / 建分支+移状态 / worktree / 编码 / 建 PR）。当票属于 MIANYANG 项目、且标题是 flow-engine:* 或改动在 D:/code/mianyang/flow-engine 下时使用。触发：「flow-engine 票」「MIANYANG-6x」「boss 动作」「judge/policy/actions」「开工三件套」「五步开工」「新建 action」。
 ---
 
 # flow-engine 开发 skill（mianyang）
@@ -9,32 +9,35 @@ description: mianyang flow-engine 的一张票怎么干（开工三件套 / work
 
 ## 0. 先读三处（不看就写码 = 返工）
 
-1. `D:/code/mianyang/AGENTS.md` §1 五条硬约束、§3 开工三件套。
+1. `D:/code/mianyang/AGENTS.md` §1 五条硬约束、§3 五步开工。
 2. 票面：`yz items show MIANYANG-N` —— 回读 状态 / 指派 / sprint / 描述里的验收清单。
 3. `D:/obsidian/projects/mianyang/flow-engine-目标与验证.md` —— 你这张票对应哪个 goal（Gx），验收方式是什么。**你不许自己发明验收标准。**
 
-## 1. 开工三件套（照抄）
+## 1. 五步开工（照抄；执行序 ①→③→②→④→⑤）
+
+> 用户 2026-12-27 拍板。② 的建分支必须发生在 ③ 的 worktree 里（`yz items branch` 会在当前目录 `fetch+switch`）。
 
 ```bash
 YZ=C:/Users/Administrator/bin/yz.cmd
 
-# ① 确认票
+# ① 取票（没有指派 → 第一步就把票指派给自己）
+node D:/code/yangzhou/script/next-work.mjs --as 老大 --repo jcwhmn/mianyang-cockpit
 $YZ items show MIANYANG-N
-# 指派不是我 → $YZ assign MIANYANG-N 老大    # 或 老二；永不用 me
-# 不在 sprint → $YZ items assign MIANYANG-N "V3 FlowEngine"
+$YZ assign MIANYANG-N 老大            # 未指派才做（老二填 老二）
+$YZ items assign MIANYANG-N "V3 FlowEngine"   # 无 sprint 才做
 
-# ② worktree（主 checkout 只读，恒 main）
+# ③ worktree（主 checkout 恒 main，只读）
 cd D:/code/mianyang && git fetch origin main
 git worktree add --detach D:/code/mianyang-wt-<N> origin/main
 cd D:/code/mianyang-wt-<N>
 
-# ③ yz 建分支（禁 git checkout -b）
+# ② 建分支 + 移状态（禁 git checkout -b）
 $YZ items branch MIANYANG-<N> feat/MIANYANG-<N>-<slug> --base main
-
-# ④ 移状态
 $YZ items move MIANYANG-<N> "In Progress"
 
-# ⑤ 编码（只在 D:/code/mianyang-wt-<N> 里改）
+# ④ 编码（只在 D:/code/mianyang-wt-<N> 里改）
+
+# ⑤ 建 PR（见 §4）
 ```
 
 自检句：`git branch --show-current` 必须是 `feat/MIANYANG-<N>-<slug>`；`yz items show` 必须显示 In Progress + 指派=自己；票面 `gitRefs` 里有 branch。
@@ -70,13 +73,14 @@ node main.mjs --dry-run --once --verbose --only MIANYANG-x   # 只验你关心�
 - 改 spawn/计划任务：附「无可见窗口」的验证方法与结果。
 - `cli status`/真实 boss 不许你去跑（那是运行态）；用 dry-run 代替。
 
-## 4. 交票（In Review，不是 Done）
+## 4. 交票（建 PR 即自动进 In Review，不是 Done）
 
 ```bash
 git add -A && git commit -m "MIANYANG-N: <一句话>" && git push -u origin feat/MIANYANG-<N>-<slug>
 git ls-remote origin feat/MIANYANG-<N>-<slug>   # 回读 sha == 本地 HEAD
-$YZ items comment MIANYANG-N "<实现说明/验证/分支/风险>"
-$YZ items move MIANYANG-N "In Review"
+gh pr create --base main --head feat/MIANYANG-<N>-<slug> --title "MIANYANG-N: <一句话>" --body-file <说明>
+$YZ items comment MIANYANG-N "<实现说明/验证/分支/PR 号>"
+# 状态不手动改：pr_opened 自动推 In Review;branch_created→In Progress;pr_merged→Done
 ```
 - comment 多行走 API（`yz items comment` 只存首行）：
   ```bash
@@ -84,7 +88,7 @@ $YZ items move MIANYANG-N "In Review"
     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
     --data-binary @/tmp/comment.json    # {"body":"..."}
   ```
-- **不合并 PR、不 move Done**：那是统筹的活。
+- **PR 你建，合并不是你的事**：不合并 PR、不 move Done。
 - worktree 保留到 PR 合入后再清（`git worktree remove D:/code/mianyang-wt-<N>`）。
 
 ## 5. 禁区

@@ -62,10 +62,12 @@ notify:
   inbound:                              # MIANYANG-58:入站呼叫
     channel: C0CV5FYCL1M                # 轮询此频道的 @bot 消息(与 actions 同频)
     whitelist: ["U024Y79MR0U"]           # actions 频道唯一人类发言者(老大,消息 @ 自己实测);users.list 缺 scope 拉不了全表
+  toast:                                # MIANYANG-16:本机 Windows toast(手测呼叫),与 Slack 并发
+    enabled: true                       # false = 只发 Slack
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
   # 只列有实现的动作(MIANYANG-49):无 ACTION_MAP 实现的不要写进来 —— 否则卡片是假按钮
-  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean, alert, mt-prep-request, mt-exec, mt-reback, restart-qa, qa-run, proposal, digest, nudge, merge-reminder]   # MIANYANG-44:手测链全 auto(无人值守过夜验收);MIANYANG-66:QA 自愈两动作;MIANYANG-67:四个纯通知动作(只发卡不改状态);要回人工一档,把 mt-prep-request/mt-exec/mt-reback 移回 ask
+  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean, alert, mt-prep-request, mt-exec, mt-reback, restart-qa, qa-run, mt-notice, dispatch, proposal, digest, nudge, merge-reminder]   # MIANYANG-44:手测链全 auto(无人值守过夜验收);MIANYANG-66:QA 自愈两动作进 auto;MIANYANG-16:mt-notice = 纯通知;MIANYANG-65:dispatch 进 auto(judge 只给看板序冠军发 finding,每轮最多 1 张);要回人工一档,把 mt-prep-request/mt-exec/mt-reback 移回 ask;MIANYANG-67:四个纯通知动作(只发卡不改状态)
   ask: [fallback-done, spec-card, cross-line-status]   # cross-line-status:MIANYANG-46 Done 回灌复核
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
