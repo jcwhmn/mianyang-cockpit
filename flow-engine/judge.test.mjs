@@ -132,8 +132,10 @@ test("J8:In Review 无 PR → no-pr", () => {
 
 test("J9:In Review PR 各分支:全绿/CI red/CI infra/冲突/closed/merged", () => {
   const green = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "MERGEABLE", checksStatus: "success", headSha: "sha9" } })]));
-  assert.deepEqual(substates(green), ["green-ready"]);
+  assert.deepEqual(substates(green), ["green-ready", "green-ready"]); // MIANYANG-67:merge-pr + merge-reminder 双 finding
   assert.equal(green[0].action, "merge-pr");
+  assert.equal(green[1].action, "merge-reminder");
+  assert.equal(green[1].key, "merge-reminder:9:sha9");
 
   const red = judge(base([ticket({ status: "In Review", pr: { number: 9, state: "OPEN", mergeable: "BLOCKED", checksStatus: "failure", headSha: "sha9", failingChecks: ["web"] } })]));
   assert.deepEqual(substates(red), ["ci-red"]);
