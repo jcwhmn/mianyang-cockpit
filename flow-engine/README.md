@@ -124,6 +124,7 @@ node --test flow-engine/*.test.mjs
 
 - `ask-cards.mjs`：决策卡格式（`[#id] ask/never ...` + 影响 + 回退 + 回执格式）与回执解析（只认 thread 内 `#id 同意/跳过` 或 ✅/❌ reaction）；缺 revert 自动升 `never`。
 - `notify-slack.mjs`：bot API `chat.postMessage` 一票一 thread；四类分投 `action/flow/alert/stats`；缺 bot token 降级 webhook 单向发字（token 永不落日志/状态）。
+- `notify-toast.mjs`（MIANYANG-16）：票转 Manual Test 与 Slack **并发**弹本机 Windows toast（`notify.toast.enabled` 缺省开，仅 windows）；脚本纯 ASCII，中文走 `TOAST_TITLE`/`TOAST_BODY` 环境变量；一边成功即算发出，两路全挂才 `state.failed` 重试。
 - `ask` 生命周期：状态写入 `state.json` 的 `asks`；超时 `limits.askTimeoutHours`（缺省 4）提醒一次、不自动执行；提醒后再过 `limits.askEscalateHours`（缺省 4）仍无回执 → **升级一条**（带已阻塞时长，MIANYANG-53）；同意后执行（当前 `fallback-done`）并记台账 `tier:"ask"` + revert。
 
 ```bash

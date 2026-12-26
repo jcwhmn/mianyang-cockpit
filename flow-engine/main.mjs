@@ -18,6 +18,7 @@ import { createRunner } from "./adapters/runner-qa.mjs";
 import { syncRecords } from "./record.mjs";
 import { createAgent } from "./adapters/agent-pi.mjs";
 import { createNotifier } from "./adapters/notify-slack.mjs";
+import { createToastNotifier } from "./adapters/notify-toast.mjs";
 import { consumeSignals } from "./signals.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,7 @@ export function createLiveAdapters(cfg) {
     runner: createRunner(cfg),
     agent: createAgent(cfg),
     notifier: createNotifier(cfg),
+    toast: createToastNotifier(cfg),
   };
 }
 
@@ -444,7 +446,15 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
     maxRespawns: cfg.agent?.maxRespawns ?? DEFAULT_MAX_RESPAWNS,
     mutate: !opts.dryRun,
   });
-  const woke = capWakeFindings([...findings, ...wakeFindings, ...watchFindings], cfg.agent?.maxSessions ?? 2);
+  const woke = capWakeFindings(
+    [
+      // MIANYANG-65:信号驱动的 next 优先 —— 同票有 signal wake 时丢弃 judge 自动 spec-draft,防双起会话
+      ...findings.filter((f) => !(f.action === "wake-dev" && wakeFindings.some((w) => w.fromNext && w.ticket === f.ticket))),
+      ...wakeFindings,
+      ...watchFindings,
+    ],
+    cfg.agent?.maxSessions ?? 2,
+  );
   if (woke.dropped.length) {
     log(`[wake] 本轮并发上限 maxSessions=${cfg.agent?.maxSessions ?? 2},暂缓 ${woke.dropped.length} 条(下轮再起):${woke.dropped.map((f) => f.ticket).join(",")}`);
   }
