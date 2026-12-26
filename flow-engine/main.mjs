@@ -6,10 +6,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
 import { checkLockOwner, readLockInfo } from "./pidlock.mjs";
 import { withStateLock } from "./filelock.mjs";
-import { judge } from "./judge.mjs";
+import { judge, judgeDeclaredActions } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
 import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
-import { executeActions, pollAskReceipts, executeApprovedAsks } from "./actions/index.mjs";
+import { executeActions, pollAskReceipts, executeApprovedAsks, unimplementedActions } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { DEFAULT_MAX_RESPAWNS, DEFAULT_STALL_MINUTES, watchSessions } from "./actions/session-watch.mjs";
 import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
@@ -85,6 +85,20 @@ function worktreeResidualFor(worktrees, number, branch) {
     if (w.branch && branch && w.branch === branch) return true;
     return suffix ? String(w.path ?? "").endsWith(`-${suffix}`) : false;
   });
+}
+
+/** MIANYANG-64:在配置文本里找 policy 段内某 action 所在行号,报错用;找不到返回 null。 */
+export function policyLineOf(configPath, action) {
+  try {
+    const lines = readFileSync(configPath, "utf8").split(/\r?\n/);
+    const pIdx = lines.findIndex((l) => /^\s*policy:/.test(l));
+    if (pIdx < 0) return null;
+    for (let i = pIdx + 1; i < lines.length; i++) {
+      if (/^\S/.test(lines[i])) break;
+      if (lines[i].includes(action)) return i + 1;
+    }
+  } catch {}
+  return null;
 }
 
 export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now = Date.now(), state = null }) {
@@ -419,6 +433,13 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
     }
   }
   const findings = decorate(judge(snapshotNow), cfg.policy);
+  // MIANYANG-64:无实现动作不静默 —— ask/仅 judge 声明 → 每轮日志 + warnings(auto 缺实现已在启动拒掉)
+  const missingImpl = unimplementedActions(validatePolicy(cfg.policy), judgeDeclaredActions());
+  const implWarnings = [
+    ...missingImpl.ask.map((a) => `ask 动作无实现(卡片是假按钮):${a}`),
+    ...missingImpl.judgeOnly.map((a) => `judge 声明动作无实现(静默跳过):${a}`),
+  ];
+  for (const w of implWarnings) log(`[warn] ${w}`);
   const text = formatFindings(snapshot, findings, opts);
   if (text) log(text);
   const ctx = {
@@ -494,7 +515,7 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
       signals: { consumed: signals.consumed.length, planned: signals.planned.length },
       woken: { dev: devCount, mt: mtCount },
       mtEnv: snapshot.mtEnv ?? null, // MIANYANG-45:dev 环境陈旧度进 cycle 摘要
-      warnings: [...(snapshot.warnings ?? []), ...roundWarnings],
+      warnings: [...(snapshot.warnings ?? []), ...roundWarnings, ...implWarnings],
       ...(opts.logDetail === "full"
         ? { findingsDetail: findings.map((f) => ({ ticket: f.ticket ?? null, substate: f.substate, tier: f.tier, action: f.action ?? null, key: f.key ?? null })) }
         : {}),
@@ -546,10 +567,22 @@ export function anotherBossAlive(cfg, selfPid = process.pid) {
   return r.alive ? lock.pid : 0;
 }
 
+/** MIANYANG-64:启动自检 —— 承诺 auto 的动作必须有实现,否则抛错拒启(不许哑巴失败;dry-run 也拒)。 */
+export function assertAutoImplemented(cfg) {
+  const missAuto = unimplementedActions(validatePolicy(cfg.policy), []).auto;
+  if (missAuto.length) {
+    const where = missAuto.map((a) => `${a}(${path.basename(cfg.configPath)}:${policyLineOf(cfg.configPath, a) ?? "?"})`).join(", ");
+    throw new Error(`policy.auto 含无 ACTION_MAP 实现的动作,拒绝启动:${where}`);
+  }
+  const missAsk = unimplementedActions(validatePolicy(cfg.policy), judgeDeclaredActions()).ask;
+  for (const a of missAsk) console.error(`[flow][warn] ask 动作 ${a} 无实现,决策卡会是假按钮(不拒启,每轮 warnings 记录)`);
+}
+
 async function main() {
   const argv = parseCliArgs(process.argv.slice(2));
   const opts = { ...argv, dryRun: argv.dryRun || process.env.FLOW_DRY === "1" };
   const cfg = loadConfig(opts.config);
+  assertAutoImplemented(cfg);
   // MIANYANG-54:缺频道/未知 category 以前到发送时才 throw、再被上层 catch 降级成 warning;改为启动时校验,直接拒启
   if (!opts.dryRun && !process.env.FLOW_ENGINE_TEST) {
     const need = { channelActions: ["action", "flow"], channelOps: ["alert"], channelStats: ["stats"] };
