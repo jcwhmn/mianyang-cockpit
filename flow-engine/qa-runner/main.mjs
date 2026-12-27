@@ -92,6 +92,9 @@ async function main() {
 
   // YPJ-562(spec 0331):空转心跳 —— 无票可拾时每 5 分钟一行,活着一眼可见
   const IDLE_BEAT_MS = 5 * 60_000;
+  // MIANYANG-79:空闲 lane 节拍刷新自己的心跳文件(另一 lane 长任务期间也不误报);busy lane 不刷 = 卡死可判
+  const idleBeatTimer = setInterval(() => beatIdleLanes(activeLanes), IDLE_BEAT_MS);
+  idleBeatTimer.unref?.();
 
   for (;;) {
     // MIANYANG-74:扫板一次,双 lane 各建各的队;扫板在单票 try 之外(YPJ-558) —— fetch 抖动记日志进下一轮
@@ -105,6 +108,9 @@ async function main() {
       continue;
     }
 
+    // MIANYANG-79:每轮扫板后给所有 active lane 落一次心跳(空转/轮询也是活着)
+    for (const lane of activeLanes) beatLane(lane, { busy: lane.busy, note: "poll" });
+
     // lane 内严格串行(busy 不拾),lane 间 async 并发(并发 1+1)
     for (const lane of activeLanes) {
       if (lane.busy && Date.now() - lane.lastBeat >= IDLE_BEAT_MS) {
@@ -117,12 +123,14 @@ async function main() {
       lane.busy = true;
       lane.busySince = Date.now();
       lane.lastBeat = Date.now();
+      beatLane(lane, { busy: true, note: "pick" });
     }
     const jobs = picked.map(({ lane, row }) =>
       runLaneRow({ api, cfg, lane, row, me, statusId })
         .catch(() => {})
         .finally(() => {
           lane.busy = false;
+          beatLane(lane, { busy: false, note: "done" });
         }),
     );
 
@@ -135,7 +143,32 @@ async function main() {
     if (once) break;
     await sleep(cfg.pollIntervalMs);
   }
+  clearInterval(idleBeatTimer);
   for (const lane of activeLanes) saveState(lane.runsDir, lane.state);
+}
+
+/** MIANYANG-79:每 lane 心跳落各自 runsDir,supervise 按 lane 判停。 */
+export function laneHeartbeatFile(lane) {
+  return path.join(lane.runsDir, "heartbeat.log");
+}
+
+/** MIANYANG-79:向 lane 心跳文件追加一行(有进展才写;失败不阻断 lane)。 */
+export function beatLane(lane, { now = Date.now(), busy = Boolean(lane?.busy), note = "" } = {}) {
+  if (!lane?.runsDir) return;
+  try {
+    mkdirSync(lane.runsDir, { recursive: true });
+    appendFileSync(
+      laneHeartbeatFile(lane),
+      `[${lane.name}] ${new Date(now).toISOString()} heartbeat busy=${busy}${note ? ` ${note}` : ""}\n`,
+    );
+  } catch {
+    /* 心跳写失败不阻断 lane */
+  }
+}
+
+/** MIANYANG-79:空闲 lane 节拍——只刷 !busy 的 lane(调用方 setInterval 用)。 */
+export function beatIdleLanes(lanes, now = Date.now()) {
+  for (const lane of lanes) if (!lane.busy) beatLane(lane, { now, busy: false, note: "idle" });
 }
 
 /**
@@ -217,7 +250,10 @@ export async function scanBoard(api, cfg, laneList, selfName) {
  * → 按结论回派。手测执行本身归 agent/人:3.2(mt:human)与 3.1 都只备环境并转交,不在此跑套件。
  */
 async function runMtLane({ api, cfg, lane, row }) {
-  const log = (msg) => qlog(`${row.number} [mt] ${msg}`);
+  const log = (msg) => {
+    beatLane(lane, { busy: true, note: "progress" });
+    qlog(`${row.number} [mt] ${msg}`);
+  };
   const comments = await api.comments(row.itemId);
   const sha = handoffSha(comments);
   if (!sha) {
@@ -268,6 +304,7 @@ async function runOne({ api, cfg, state, row, me, statusId, lane }) {
   mkdirSync(runDir, { recursive: true });
   const relDir = path.relative(lane.repoRoot, runDir).replace(/\\/g, "/");
   const log = (msg) => {
+    beatLane(lane, { busy: true, note: "progress" });
     qlog(`${row.number} ${msg}`);
     appendFileSync(path.join(runDir, "run.log"), `${new Date().toISOString()} ${msg}\n`);
   };
