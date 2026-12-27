@@ -140,6 +140,12 @@ export function createVcs(cfg, deps = {}) {
       if (!repoRoot || !branch) throw new Error("fetchBranch: 缺 repoRoot/branch");
       return exec("git", ["-C", repoRoot, "fetch", "origin", `${branch}:refs/heads/${branch}`]);
     },
+    /** MIANYANG-84:重跑一次失败的 workflow run(CI 基建红自愈)。 */
+    async rerunCi(runId) {
+      if (!repo) throw new Error("rerunCi: 缺 vcs.repo");
+      if (runId === null || runId === undefined || runId === "") throw new Error("rerunCi: 缺 runId");
+      return exec("gh", ["run", "rerun", String(runId), "--repo", repo]);
+    },
     /** MIANYANG-33:建 worktree(不猜路径,path 由调用方给定)。 */
     async worktreeAdd({ path: wtPath, branch } = {}) {
       if (!repoRoot) throw new Error("worktreeAdd: 缺 vcs.repoRoot");
