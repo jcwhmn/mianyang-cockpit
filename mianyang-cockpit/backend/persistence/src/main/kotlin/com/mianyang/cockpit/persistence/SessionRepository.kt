@@ -85,14 +85,14 @@ class SessionRepository(private val jdbc: JdbcTemplate) {
         ).firstOrNull()
 
     fun offsetOf(file: String): Long =
-        jdbc.query("SELECT offset FROM ingest_offsets WHERE source_file = ?", { rs, _ -> rs.getLong(1) }, file)
+        jdbc.query("SELECT \"offset\" FROM ingest_offsets WHERE source_file = ?", { rs, _ -> rs.getLong(1) }, file)
             .firstOrNull() ?: 0L
 
     fun setOffset(file: String, offset: Long, now: String) {
         if (offsetOf(file) == 0L && !existsOffset(file)) {
-            jdbc.update("INSERT INTO ingest_offsets (source_file, offset, updated_at) VALUES (?,?,?)", file, offset, now)
+            jdbc.update("INSERT INTO ingest_offsets (source_file, \"offset\", updated_at) VALUES (?,?,?)", file, offset, now)
         } else {
-            jdbc.update("UPDATE ingest_offsets SET offset = ?, updated_at = ? WHERE source_file = ?", offset, now, file)
+            jdbc.update("UPDATE ingest_offsets SET \"offset\" = ?, updated_at = ? WHERE source_file = ?", offset, now, file)
         }
     }
 
@@ -117,10 +117,11 @@ class SessionRepository(private val jdbc: JdbcTemplate) {
         }
     }
 
-    fun insertBlob(kind: String, mime: String?, chars: Int, body: String): Long {
-        jdbc.update("INSERT INTO large_blobs (kind, mime, chars, body) VALUES (?,?,?,?)", kind, mime, chars, body)
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long::class.java)!!
-    }
+    fun insertBlob(kind: String, mime: String?, chars: Int, body: String): Long =
+        jdbc.queryForObject(
+            "INSERT INTO large_blobs (kind, mime, chars, body) VALUES (?,?,?,?) RETURNING id",
+            Long::class.java, kind, mime, chars, body,
+        )!!
 
     fun blobBody(id: Long): String? =
         jdbc.query("SELECT body FROM large_blobs WHERE id = ?", { rs, _ -> rs.getString(1) }, id).firstOrNull()
@@ -130,14 +131,14 @@ class SessionRepository(private val jdbc: JdbcTemplate) {
         model: String?, provider: String?, stopReason: String?, toolName: String?, toolCallId: String?,
         isError: Boolean?, chars: Long?, turnKey: String?,
     ): Long {
-        jdbc.update(
+        return jdbc.queryForObject(
             """INSERT INTO session_messages (session_id, seq, entry_id, parent_id, role, ts, model, provider,
                stop_reason, tool_name, tool_call_id, is_error, chars, turn_key)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+            Long::class.java,
             sessionId, seq, entryId, parentId, role, ts, model, provider, stopReason, toolName, toolCallId,
             isError?.let { if (it) 1 else 0 }, chars, turnKey,
-        )
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long::class.java)!!
+        )!!
     }
 
     fun insertBlock(

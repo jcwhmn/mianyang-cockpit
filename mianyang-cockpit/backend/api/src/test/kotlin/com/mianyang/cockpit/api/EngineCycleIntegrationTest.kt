@@ -23,7 +23,7 @@ class EngineCycleIntegrationTest {
         @DynamicPropertySource
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
-            registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
+            registry.add("spring.datasource.url") { "jdbc:postgresql://localhost:5432/mianyang_test" }
             registry.add("mianyang.session-dir") { root.resolve("sessions").toString() }
             registry.add("mianyang.flow-dir") { root.resolve("flow").toString() }
             registry.add("mianyang.qa-index-file") { root.resolve("no-qa.jsonl").toString() }

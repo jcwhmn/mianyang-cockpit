@@ -19,7 +19,7 @@ class HealthIntegrationTest {
         @DynamicPropertySource
         @JvmStatic
         fun props(registry: DynamicPropertyRegistry) {
-            registry.add("spring.datasource.url") { "jdbc:sqlite:$dbPath" }
+            registry.add("spring.datasource.url") { "jdbc:postgresql://localhost:5432/mianyang_test" }
             // 兜底:即使有人删了 test yml,也绝不指向生产 session 目录
             registry.add("mianyang.session-dir") { Files.createTempDirectory("health-empty").toString() }
             registry.add("mianyang.flow-dir") { Files.createTempDirectory("health-empty-flow").toString() }

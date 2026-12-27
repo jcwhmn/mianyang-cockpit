@@ -18,6 +18,7 @@ dependencies {
     api(project(":domain"))
     api("org.springframework.boot:spring-boot-starter-data-jdbc")
     implementation("org.flywaydb:flyway-core")
+    implementation("org.flywaydb:flyway-database-postgresql")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
-    runtimeOnly("org.xerial:sqlite-jdbc:3.54.1.0")
+    runtimeOnly("org.postgresql:postgresql")
 }

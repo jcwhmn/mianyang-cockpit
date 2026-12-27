@@ -8,8 +8,10 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 
 /**
- * FTS5(trigram)搜索实现(ADR-004)。唯一实现,调用方只认 domain 的 SearchIndex。
- * trigram 需要 ≥3 字符才建索引,中文两字词很常见 → 短查询退化为 LIKE(ANSI,pg 也这么写)。
+ * PG pg_trgm 搜索实现(MIANYANG-63,ADR-004 的 PG 版)。
+ * 原理:body 上建 gin_trgm_ops 索引加速 LIKE 子串匹配 —— 与 sqlite 时代 trigram 行为一致
+ * (子串命中、中文两字词可用);PG 默认分词器不切中文,tsvector 不可用,故不用。
+ * snippet 由本类裁段并打 <mark>(原 FTS5 snippet() 的替代)。
  */
 @Repository
 class FtsSearchIndex(private val jdbc: JdbcTemplate) : SearchIndex {
@@ -30,25 +32,15 @@ class FtsSearchIndex(private val jdbc: JdbcTemplate) : SearchIndex {
         }
         val extra = if (filters.isEmpty()) "" else " AND " + filters.joinToString(" AND ")
 
-        val fts = needle.length >= 3
-        val source = if (fts) {
-            "FROM records_fts JOIN records r ON r.id = records_fts.rowid WHERE records_fts MATCH ?$extra"
-        } else {
-            "FROM records r WHERE r.role <> 'wire' AND r.body LIKE ? ESCAPE '\\'$extra"
-        }
-        val args = mutableListOf<Any>(if (fts) phrase(needle) else like(needle))
+        val source = "FROM records r WHERE r.role <> 'wire' AND r.body LIKE ? ESCAPE '\\'$extra"
+        val args = mutableListOf<Any>(like(needle))
         args.addAll(filterArgs)
 
         val total = jdbc.queryForObject("SELECT count(*) $source", Long::class.java, *args.toTypedArray())!!
         val limit = q.limit.coerceIn(1, 500)
-        val snippetExpr = if (fts) {
-            "snippet(records_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet"
-        } else {
-            "r.body AS snippet" // LIKE 回退:原文里没有标记,下面按关键词裁一段
-        }
         val hits = jdbc.query(
             "SELECT r.id, r.ts, r.role, r.session_hash, r.project, r.turn, r.file_name, r.tool_name, r.is_error, " +
-                "$snippetExpr $source ORDER BY r.ts DESC, r.id DESC LIMIT $limit",
+                "r.body AS snippet $source ORDER BY r.ts DESC, r.id DESC LIMIT $limit",
             { rs, _ ->
                 val raw = rs.getString("snippet") ?: ""
                 SearchHit(
@@ -62,7 +54,7 @@ class FtsSearchIndex(private val jdbc: JdbcTemplate) : SearchIndex {
                     ),
                     toolName = rs.getString("tool_name"),
                     isError = rs.getInt("is_error").takeUnless { rs.wasNull() }?.let { it != 0 },
-                    snippet = if (fts) raw else excerpt(raw, needle),
+                    snippet = markedExcerpt(raw, needle),
                     labels = emptyList(),
                 )
             },
@@ -72,17 +64,16 @@ class FtsSearchIndex(private val jdbc: JdbcTemplate) : SearchIndex {
         return SearchResults(q.q, total, hits.map { it.copy(labels = labels[it.recordId].orEmpty()) })
     }
 
-    /** LIKE 回退命中:取关键词前后各一小段,避免把整段工具输出塞进响应。 */
-    private fun excerpt(body: String, needle: String, pad: Int = 120): String {
+    /** 命中裁段(关键词前后各 ~120 字),段内命中处打 <mark>;找不到原词(如大小写差异)就整段返回。 */
+    private fun markedExcerpt(body: String, needle: String, pad: Int = 120): String {
         val at = body.indexOf(needle, ignoreCase = true)
         if (at < 0) return body.take(pad * 2) + if (body.length > pad * 2) "…" else ""
         val start = (at - pad).coerceAtLeast(0)
         val end = (at + needle.length + pad).coerceAtMost(body.length)
-        return (if (start > 0) "…" else "") + body.substring(start, end) + if (end < body.length) "…" else ""
+        val seg = body.substring(start, end)
+        val marked = Regex(Regex.escape(needle), RegexOption.IGNORE_CASE).replace(seg) { "<mark>${it.value}</mark>" }
+        return (if (start > 0) "…" else "") + marked + if (end < body.length) "…" else ""
     }
-
-    /** FTS5 查询串:整句当短语,引号内 `"` 需翻倍;不解释 AND/OR/NEAR。 */
-    private fun phrase(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
 
     private fun like(s: String) =
         "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

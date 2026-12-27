@@ -2,8 +2,10 @@ server:
   port: 8090
 spring:
   datasource:
-    url: jdbc:sqlite:D:/data/mianyang/mianyang.db
-    driver-class-name: org.sqlite.JDBC
+    url: jdbc:postgresql://localhost:5432/mianyang
+    driver-class-name: org.postgresql.Driver
+    username: postgres
+    password: postgres
   flyway:
     enabled: true
   jackson:

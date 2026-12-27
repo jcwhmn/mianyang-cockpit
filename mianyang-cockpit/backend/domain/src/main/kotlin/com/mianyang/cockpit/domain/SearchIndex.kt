@@ -1,7 +1,7 @@
 package com.mianyang.cockpit.domain
 
 /**
- * 全文搜索(ADR-004):domain 只声明契约,唯一实现是 sqlite FTS5(persistence)。
+ * 全文搜索(ADR-004 / ADR-001 翻案):domain 只声明契约,唯一实现是 pg_trgm LIKE(persistence)。
  * pg 迁移时换 tsvector 实现,调用方不动。
  */
 interface SearchIndex {

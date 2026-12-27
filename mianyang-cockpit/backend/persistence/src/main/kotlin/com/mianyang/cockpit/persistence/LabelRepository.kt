@@ -39,8 +39,9 @@ class LabelRepository(
     fun findByName(name: String): LabelRow? = list().firstOrNull { it.name == name }
 
     fun create(name: String, createdAt: String): Long {
+        // PG 无 last_insert_rowid;name UNIQUE,回查即可
         jdbc.update("INSERT INTO labels (name, created_at) VALUES (?, ?)", name, createdAt)
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long::class.java)!!
+        return jdbc.queryForObject("SELECT id FROM labels WHERE name = ?", Long::class.java, name)!!
     }
 
     /** 返回 false = 无此 id。record_labels 按 id 引用,改名不需要动别的表。 */
