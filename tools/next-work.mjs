@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-/** 两位开发 agent 的固定成员名(仓内约定;wake-watcher 的 AGENTS 同源)。 */
+/** 两位开发 agent 的固定成员名(仓内约定;与 AGENTS 同源)。 */
 export const AGENT_NAMES = ["老大", "老二"];
 
 /** 优先级顺序(2026-12-19 用户拍板):别人在等我 > 会静默卡死 > 只能等人的提案。 */
