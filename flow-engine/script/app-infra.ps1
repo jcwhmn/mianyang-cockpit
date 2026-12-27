@@ -17,6 +17,21 @@ $ErrorActionPreference = "Stop"
 $repoRoot = if ($env:YZ_REPO_ROOT) { Resolve-Path $env:YZ_REPO_ROOT } else { (Get-Location).Path }
 $composeFile = Join-Path $repoRoot "infra\compose\docker-compose.$Env.yaml"
 
+# MIANYANG-72:dev/test 的镜像名由本脚本钉死,不信任分支里的 compose ——
+# QA/MT 常检出老分支,那里 image 还是 :local(= prod tag),一次 rebuild 就把 prod 镜像挤成 dangling(2026-12-27 实锤)
+$composeArgs = @("-f", $composeFile)
+if ($Env -ne "prod") {
+    $override = Join-Path ([System.IO.Path]::GetTempPath()) "yz-app-infra-$Env.override.yaml"
+    @"
+services:
+  api:
+    image: yangzhou-api:local-$Env
+  web:
+    image: yangzhou-web:local-$Env
+"@ | Set-Content -Encoding UTF8 $override
+    $composeArgs += @("-f", $override)
+}
+
 # 各环境暴露的 host 端口(占用预检用)
 $ports = switch ($Env) {
     "prod" { 3000, 8080 }
@@ -43,7 +58,7 @@ function Assert-PortsFree {
     }
 }
 
-function Compose { docker compose -f $composeFile @args; if ($LASTEXITCODE -ne 0) { throw "docker compose $args 失败(exit $LASTEXITCODE)" } }
+function Compose { docker compose @composeArgs @args; if ($LASTEXITCODE -ne 0) { throw "docker compose $args 失败(exit $LASTEXITCODE)" } }
 
 # rebuild = build + up 一条命令(YPJ-131 手测反馈)
 if ($Action -eq "rebuild") {
@@ -75,8 +90,8 @@ switch ($Action) {
         }
         Write-Host "== [2/2] docker compose build ($Env) APP_COMMIT=$env:APP_COMMIT APP_BUILT_AT=$env:APP_BUILT_AT" -ForegroundColor Cyan
         Compose build
-        $tag = switch ($Env) { "dev" { "local-dev" } "test" { "local-test" } default { "local" } }  # MIANYANG-72:每 env 独立 tag,与 compose 文件一致
-        Write-Host "`n镜像就绪:yangzhou-api:$tag / yangzhou-web:$tag" -ForegroundColor Green
+        # prod 的 tag 由 compose 文件决定(脚本不碰);dev/test 由上面的 override 钉死
+        Write-Host "`n镜像就绪:docker compose -f $composeFile build 完成($Env)" -ForegroundColor Green
     }
     "up" {
         Assert-PortsFree
