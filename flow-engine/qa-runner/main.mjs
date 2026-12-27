@@ -325,7 +325,11 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
     await api.comment(row.itemId, successComment({ number: row.number, branch: row.branch, sha, plan, e2e, apiHttp, runRelDir: relDir }));
     // MIANYANG-75:QA → MT 交接契约 —— mode 由票面 label mt:human 定(有 = 3.2 必须人测,无 = 3.1 agent 测);
     // fenced JSON 机器读,MT prep detach 到此 sha,不重跑 e2e/api.http(auto 只作证据)
-    const labels = await api.labels(row.itemId);
+    // 读 label 失败不能静默当 3.1:3.2(含 look & feel)必须人测,降级必须留痕
+    const labels = await api.labels(row.itemId).catch((e) => {
+      log(`label 读取失败,按 3.1 处理(若本票应 3.2 请补 mt:human):${e?.message ?? e}`);
+      return [];
+    });
     const mode = labels.some((l) => String(l?.name ?? l).includes("mt:human")) ? "3.2" : "3.1";
     const handoff = buildHandoff({
       ticket: `${cfg.project}-${row.number}`,

@@ -81,12 +81,8 @@ export class YzApi {
   }
   /** MIANYANG-75:票面 label(读 mt:human 定 mode);labels 在 item 详情端点(body.labels),无 → 空数组不炸。 */
   async labels(itemId) {
-    try {
-      const detail = await this.item(itemId);
-      return Array.isArray(detail?.labels) ? detail.labels : [];
-    } catch {
-      return [];
-    }
+    const detail = await this.item(itemId); // 失败上抛:由调用方显式降级并留日志,不能静默当「无 label」
+    return Array.isArray(detail?.labels) ? detail.labels : [];
   }
   members(key) {
     return this.request("GET", `/api/projects/${key}/members`);

@@ -38,12 +38,24 @@ export function isHandoff(obj) {
 }
 
 /**
- * MT prep 的交接源:comments(按时间升序)里最后一条合法 qa-handoff 的 sha。
+ * comment 顺序归一:yz API 返回是「最新在前」(2026-12-27 实测),而契约语义都是「最后一条 = 最新」。
+ * 有 createdAt 就按时间升序排;没有(纯字符串 fixture)= 视为调用方已排好。
+ */
+function ordered(comments) {
+  const ts = (c) => String(c?.createdAt ?? "");
+  const list = [...(comments ?? [])];
+  if (!list.length || !list.every(ts)) return list;
+  return list.sort((a, b) => (ts(a) < ts(b) ? -1 : ts(a) > ts(b) ? 1 : 0));
+}
+
+/**
+ * MT prep 的交接源:comments 里最后一条合法 qa-handoff 的 sha。
  * 必须 detach 到交接 sha,不许 checkout origin/<branch>(分支会动,sha pin 快照)。
  */
 export function handoffSha(comments) {
-  for (let i = comments.length - 1; i >= 0; i--) {
-    const obj = parseFencedJson(comments[i]?.body ?? comments[i]);
+  const list = ordered(comments);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const obj = parseFencedJson(list[i]?.body ?? list[i]);
     if (isHandoff(obj)) return obj.sha;
   }
   return null;
@@ -57,7 +69,8 @@ export function handoffSha(comments) {
  *   - no-result → 不通过但缺/坏 mt-result → 不动作 + Slack 催补,票留 Manual Test
  *   - none      → 尚未出结论(最后一条不是结论词,含恰好为 QA 交接 comment)
  */
-export function readConclusion(comments) {
+export function readConclusion(rawComments) {
+  const comments = ordered(rawComments);
   const body = (i) => String(comments[i]?.body ?? comments[i] ?? "").trim();
   const last = comments.length - 1;
   if (last < 0) return { verdict: "none", reason: "无 comment" };
