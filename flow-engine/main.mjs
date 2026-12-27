@@ -443,12 +443,13 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   // MIANYANG-53(S11):活动信号 + streak + 失败告警标记(就地更新 st,末尾统一落盘)
   const snapshotNow = { ...snapshot, alerts: trackActivity(st, snapshot, now) };
   // MIANYANG-77:首启基线(原 wake-watcher 防洪水)—— 存量未读全标 done 不唤醒,只对基线后的新通知产 finding
-  if (snapshotNow.notifications?.length && !st.flags?.notifyBaseline) {
+  // 基线标记与「当期有没有未读」无关:否则部署后第一条真通知会被当成存量吞掉
+  if (!st.flags?.notifyBaseline) {
     st.flags ??= {};
     st.flags.notifyBaseline = true;
     st.actions ??= {};
     let n = 0;
-    for (const x of snapshotNow.notifications) {
+    for (const x of snapshotNow.notifications ?? []) {
       if (x.read || x.notificationId == null) continue;
       st.actions[notifyWakeKey(x.notificationId)] ??= { state: "done", note: "baseline", at: now };
       n++;

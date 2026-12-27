@@ -39,7 +39,7 @@ test("77-exec:执行一次后同键复跑 cached,不重复 spawn", async () => {
   const r1 = await notifyWake(mkCtx());
   assert.equal(r1.status, "done");
   assert.equal(spawns.length, 1);
-  assert.equal(spawns[0].sessionId, "wake");
+  assert.equal(spawns[0].sessionId, "wake-uuid-1");   // 每条通知一条会话,不共用 "wake"
   assert.match(spawns[0].prompt, /YPJ-9/);
   const r2 = await notifyWake(mkCtx());
   assert.equal(r2.status, "done");
