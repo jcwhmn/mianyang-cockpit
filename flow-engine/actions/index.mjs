@@ -17,6 +17,7 @@ import { notifyManualTest } from "./mt-notice.mjs";
 import { restartQa } from "./restart-qa.mjs";
 import { qaRun } from "./qa-run.mjs";
 import { escalateSession } from "./session-escalate.mjs";
+import { notifyWake } from "./notify-wake.mjs";
 
 const ACTION_MAP = {
   "close-chain": closeChain,
@@ -40,6 +41,7 @@ const ACTION_MAP = {
   "restart-qa": restartQa,
   "qa-run": qaRun,
   "session-escalate": escalateSession,
+  "notify-wake": notifyWake,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;

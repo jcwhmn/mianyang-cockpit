@@ -8,11 +8,11 @@ import { checkLockOwner, pidAlive, readLockInfo } from "./pidlock.mjs";
 import { withStateLock } from "./filelock.mjs";
 import { judge, judgeDeclaredActions } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
-import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
+import { closeChainKey, isDone, loadState, notifyWakeKey, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks, unimplementedActions } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { DEFAULT_MAX_RESPAWNS, DEFAULT_STALL_MINUTES, watchSessions } from "./actions/session-watch.mjs";
-import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
+import { createTracker, expandHome, fetchNotifications } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
 import { syncRecords } from "./record.mjs";
@@ -250,12 +250,18 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     ? (await tryCall(() => fetchVersion(cfg.test.devApi, opts.fetchImpl ?? fetch), warnings, "mtEnv /api/version")) ?? null
     : null;
 
+  // MIANYANG-77:未读通知(best-effort,读不到置 null 不阻断)—— judge 拿它产 notify-wake finding
+  const notifications = cfg.tracker?.server
+    ? (await tryCall(() => fetchNotifications(cfg.tracker, opts.fetchImpl ?? fetch), warnings, "notifications")) ?? null
+    : null;
+
   return {
     project: cfg.project,
     now: new Date(now).toISOString(),
     stages,
     limits: cfg.limits ?? {},
     mtEnv,
+    notifications,
     wipLimit: cfg.agent?.maxSessions ?? null,
     wipCount,
     boardCount: boardNonDone.length,
@@ -436,6 +442,20 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
   // MIANYANG-53(S11):活动信号 + streak + 失败告警标记(就地更新 st,末尾统一落盘)
   const snapshotNow = { ...snapshot, alerts: trackActivity(st, snapshot, now) };
+  // MIANYANG-77:首启基线(原 wake-watcher 防洪水)—— 存量未读全标 done 不唤醒,只对基线后的新通知产 finding
+  if (snapshotNow.notifications?.length && !st.flags?.notifyBaseline) {
+    st.flags ??= {};
+    st.flags.notifyBaseline = true;
+    st.actions ??= {};
+    let n = 0;
+    for (const x of snapshotNow.notifications) {
+      if (x.read || x.notificationId == null) continue;
+      st.actions[notifyWakeKey(x.notificationId)] ??= { state: "done", note: "baseline", at: now };
+      n++;
+    }
+    snapshotNow.notifications = [];
+    log(`[notify] 首启基线:${n} 条存量未读标记 done,不唤醒`);
+  }
   // MIANYANG-41:收尾链完成度巡检 —— Done+MERGED 票缺步时 judge 补发 close-chain finding(不依赖 branch/worktree 残留)
   const doneName = snapshot.stages?.done ?? "Done";
   snapshotNow.closeStepsDone = {};
