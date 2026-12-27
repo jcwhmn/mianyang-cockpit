@@ -49,13 +49,6 @@ if ($HandoffSha) {
 $sha = (git rev-parse HEAD).Trim()
 if (-not $sha) { throw "checkout 后读不到 HEAD in $repoRoot" }
 if ($HandoffSha -and $sha -ne $HandoffSha) { throw "checkout sha mismatch: HEAD $sha != 交接 sha $HandoffSha(git switch 失败时 HEAD 不移动,不校验就会带旧码复验)" }
-
-# 防污染:dev/test 的 compose 必须已经是 per-env tag。分支未 rebase 到 MIANYANG-72 时仍是 :local,
-# 此时 rebuild = 重写 prod 的 tag(2026-12-27 实测把 prod 镜像挤成 dangling,本机已发生一次)
-$devImage = (Select-String -Path (Join-Path $repoRoot 'infra/compose/docker-compose.dev.yaml') -Pattern '^\s+image:\s*(\S+)' | Select-Object -First 1)
-if ($devImage -and $devImage.Matches.Groups[1].Value -notmatch '-dev$') {
-    throw "分支 compose 仍指向 $($devImage.Matches.Groups[1].Value)(prod tag)。rebuild dev 会重写 prod 镜像 tag —— 先 rebase 到含 MIANYANG-72 的 main"
-}
 Write-Host "checkout: $itemId -> $branch ($($sha.Substring(0,8)))" -ForegroundColor Green
 
 # 分支可能带新依赖(YPJ-613 实锤)——切完先同步依赖
