@@ -9,6 +9,8 @@ import { portBusy, rebuildTest, waitHealthy } from "./build.mjs";
 import { parseChecklist } from "./checklist.mjs";
 import { loadConfig } from "./config.mjs";
 import { branchDiffEmpty, checkoutDetached, diffStat, fetchPrune, hasOpenPr, headSha, remoteBranchExists } from "./git.mjs";
+import { handoffSha, readConclusion } from "./handoff.mjs";
+import { prepMt } from "./mt.mjs";
 import { pidAlive, waitUnlocked } from "./lock.mjs";
 import { notify } from "./notify.mjs";
 import { run } from "./proc.mjs";
@@ -103,28 +105,25 @@ async function main() {
     }
 
     // lane 内严格串行(busy 不拾),lane 间 async 并发(并发 1+1)
-    const jobs = [];
     for (const lane of activeLanes) {
-      if (lane.busy) {
-        if (Date.now() - lane.lastBeat >= IDLE_BEAT_MS) {
-          qlog(`lane ${lane.name} 执行中(${Math.round((Date.now() - lane.busySince) / 60_000)}min)…`);
-          lane.lastBeat = Date.now();
-        }
-        continue;
+      if (lane.busy && Date.now() - lane.lastBeat >= IDLE_BEAT_MS) {
+        qlog(`lane ${lane.name} 执行中(${Math.round((Date.now() - lane.busySince) / 60_000)}min)…`);
+        lane.lastBeat = Date.now();
       }
-      const row = pickRunnable(scan[lane.name] ?? [], lane.state, lane.attempted);
-      if (!row) continue;
+    }
+    const picked = pickLaneJobs(activeLanes, scan);
+    for (const { lane } of picked) {
       lane.busy = true;
       lane.busySince = Date.now();
       lane.lastBeat = Date.now();
-      jobs.push(
-        runLaneRow({ api, cfg, lane, row, me, statusId })
-          .catch(() => {})
-          .finally(() => {
-            lane.busy = false;
-          }),
-      );
     }
+    const jobs = picked.map(({ lane, row }) =>
+      runLaneRow({ api, cfg, lane, row, me, statusId })
+        .catch(() => {})
+        .finally(() => {
+          lane.busy = false;
+        }),
+    );
 
     if (jobs.length > 0) await Promise.allSettled(jobs);
     else if (Date.now() - Math.max(...activeLanes.map((l) => l.lastBeat)) >= IDLE_BEAT_MS) {
@@ -138,6 +137,20 @@ async function main() {
   for (const lane of activeLanes) saveState(lane.runsDir, lane.state);
 }
 
+/**
+ * MIANYANG-74:本轮可跑的行 —— 每 lane 至多 1 票(busy 不拾)= 并发 1+1;
+ * 一条 lane 卡在 busy 不影响另一条 lane 拾票(票面验收)。
+ */
+export function pickLaneJobs(lanes, scan, now = Date.now()) {
+  const out = [];
+  for (const lane of lanes) {
+    if (lane.busy) continue;
+    const row = pickRunnable(scan[lane.name] ?? [], lane.state, lane.attempted, now);
+    if (row) out.push({ lane, row });
+  }
+  return out;
+}
+
 /** MIANYANG-74:单票执行外壳 —— 每 lane 执行期锁 + 异常记账;单 lane 卡死不影响另一 lane(jobs 并发 + catch 児底)。 */
 async function runLaneRow({ api, cfg, lane, row, me, statusId }) {
   const laneLock = path.join(lane.runsDir, lane.name === "qa" ? "qa-runner.lock" : "runtime.lock");
@@ -149,8 +162,7 @@ async function runLaneRow({ api, cfg, lane, row, me, statusId }) {
   try {
     row.laneAttempted = lane.attempted; // alertEnv 退避记账按 lane 分(MIANYANG-74)
     if (lane.name === "mt") {
-      // MT 执行流等交接契约(MIANYANG-75):门开着也不哑跑,只记日志不取票
-      qlog(`lane mt 拾到 ${row.number} 但执行流未接入(MIANYANG-75),暂不处理`);
+      await runMtLane({ api, cfg, lane, row });
       return;
     }
     await runOne({ api, cfg, state: lane.state, row, me, statusId, lane });
@@ -194,6 +206,57 @@ export async function scanBoard(api, cfg, laneList, selfName) {
     }
   }
   return out;
+}
+
+/**
+ * MIANYANG-74:MT lane 单票 —— 读交接 comment → prep(detach 到交接 sha + .env.json + /api/version 校验)
+ * → 按结论回派。手测执行本身归 agent/人:3.2(mt:human)与 3.1 都只备环境并转交,不在此跑套件。
+ */
+async function runMtLane({ api, cfg, lane, row }) {
+  const log = (msg) => qlog(`${row.number} [mt] ${msg}`);
+  const comments = await api.comments(row.itemId);
+  const sha = handoffSha(comments);
+  if (!sha) {
+    log("无 qa-handoff 交接 comment,不动作(等 QA 交票)");
+    return;
+  }
+  // 结论已出 → 回派,不重复 prep
+  const concl = readConclusion(comments);
+  if (concl.verdict === "pass" || concl.verdict === "fail") {
+    log(`结论已出(${concl.verdict}) → 回派原开发`);
+    await sendBack(api, cfg, row, "In Progress", concl.verdict === "pass" ? "MT 通过" : "MT 不通过");
+    return;
+  }
+  if (concl.verdict === "no-result") {
+    log(`结论=不通过但缺 mt-result(${concl.reason}) → 不动作,催补`);
+    await api.comment(row.itemId, `[Runner] 收到「不通过」但前一条不是合法 mt-result:${concl.reason}\n请先补结构化结果(items[].item/expected/actual/repro 均非空),再发结论。`);
+    await notify(cfg, { title: `${row.number} MT 结果缺结构化证据`, lines: [concl.reason] }).catch(() => {});
+    return;
+  }
+  // 未出结论 → prep 环境
+  const ticket = `${cfg.project}-${row.number}`;
+  const prep = await prepMt({
+    repoRoot: lane.repoRoot,
+    ticket,
+    branch: row.branch,
+    sha,
+    getVersion: () => api.request("GET", "/version").catch(() => null),
+  });
+  if (!prep.ok) {
+    log(`prep 失败:${prep.reason}`);
+    await alertEnv(api, cfg, row, null, `MT prep 失败(${prep.reason})`, `repo=${lane.repoRoot} sha=${sha}`);
+    return;
+  }
+  log(prep.reused ? `复用现有环境 sha=${sha}` : `环境就绪 sha=${sha}${prep.stale ? "(旧环境作废重来)" : ""} → 等手测结论`);
+  if (!prep.reused) {
+    const labels = await api.labels(row.itemId);
+    const mode = labels.some((l) => String(l?.name ?? l).includes("mt:human")) ? "3.2" : "3.1";
+    await api.comment(
+      row.itemId,
+      `[Runner] MT 环境就绪:${lane.repoRoot}\n- 交接 sha:${sha}\n- 分档:${mode}${mode === "3.2" ? "(含 look & feel,必须人测)" : "(agent 可测)"}\n结论请最后发一条 comment,严格两值:\`通过\` / \`不通过\`(不通过前一条必须为 mt-result JSON)。`,
+    );
+    await notify(cfg, { title: `${row.number} 待手测(mode=${mode})`, lines: [row.title] }).catch(() => {});
+  }
 }
 
 async function runOne({ api, cfg, state, row, me, statusId, lane }) {

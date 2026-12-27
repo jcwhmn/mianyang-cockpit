@@ -79,6 +79,20 @@ export class YzApi {
   activity(itemId) {
     return this.request("GET", `/api/items/${itemId}/activity`);
   }
+  /** MIANYANG-74:票面 comment(按时间升序) —— MT lane 从中找最后一条 qa-handoff / 读结论。 */
+  async comments(itemId) {
+    const r = await this.request("GET", `/api/items/${itemId}/comments`);
+    return Array.isArray(r) ? r : (Array.isArray(r?.comments) ? r.comments : []);
+  }
+  /** MIANYANG-74:票面 label(读 mt:human 定手测分档);labels 在 item 详情端点(body.labels)。 */
+  async labels(itemId) {
+    try {
+      const detail = await this.item(itemId);
+      return Array.isArray(detail?.labels) ? detail.labels : [];
+    } catch {
+      return [];
+    }
+  }
   members(key) {
     return this.request("GET", `/api/projects/${key}/members`);
   }
