@@ -28,19 +28,21 @@ export function recordSession(state, { sessionId, pid, ticket, stage, cwd = null
   return true;
 }
 
-/** MIANYANG-80:pi 会话文件在 <sessions>/<cwd-编码>/<时间>_<sessionId>.jsonl;根目录与一层子目录都找。 */
+/** MIANYANG-80/81:pi 会话文件在 <sessions>/<cwd-编码>/<时间>_<sessionId>.jsonl;同 id 多轮会留多文件,取 mtime 最新。 */
 function findSessionFile(sessionId, base) {
+  const hits = [];
   try {
     const entries = readdirSync(base, { withFileTypes: true });
     for (const e of entries) {
-      if (e.isFile() && e.name.includes(sessionId) && e.name.endsWith(".jsonl")) return path.join(base, e.name);
+      if (e.isFile() && e.name.includes(sessionId) && e.name.endsWith(".jsonl")) hits.push(path.join(base, e.name));
     }
     for (const e of entries) {
       if (!e.isDirectory()) continue;
       const sub = path.join(base, e.name);
       try {
-        const hit = readdirSync(sub).find((f) => f.includes(sessionId) && f.endsWith(".jsonl"));
-        if (hit) return path.join(sub, hit);
+        for (const f of readdirSync(sub)) {
+          if (f.includes(sessionId) && f.endsWith(".jsonl")) hits.push(path.join(sub, f));
+        }
       } catch {
         /* 子目录不可读继续 */
       }
@@ -48,7 +50,16 @@ function findSessionFile(sessionId, base) {
   } catch {
     /* sessions 目录不存在 */
   }
-  return "";
+  if (!hits.length) return "";
+  const mtime = (f) => {
+    try {
+      return statSync(f).mtimeMs || 0;
+    } catch {
+      return 0;
+    }
+  };
+  hits.sort((a, b) => mtime(b) - mtime(a) || b.localeCompare(a));
+  return hits[0];
 }
 
 function sessionJsonlMtime(sessionId, dir = null) {
