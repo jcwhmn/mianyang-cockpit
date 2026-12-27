@@ -9,7 +9,7 @@ $log = Join-Path $flowDir 'stack-up.log'
 function Log($msg) { Add-Content -Path $log -Value ("[{0}] {1}" -f (Get-Date -Format s), $msg) -Encoding utf8 }
 
 $sup = Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
-  Where-Object { $_.CommandLine -match 'supervise\.mjs' -and $_.CommandLine -match 'mianyang' }
+  Where-Object { $_.CommandLine -match 'supervise\.mjs' -and $_.CommandLine -match 'yangzhou' }
 $bossSup = @($sup | Where-Object { $_.CommandLine -match '--name boss' })
 $qaSup = @($sup | Where-Object { $_.CommandLine -notmatch '--name boss' })
 

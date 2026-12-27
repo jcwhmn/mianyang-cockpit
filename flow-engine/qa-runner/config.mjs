@@ -18,6 +18,22 @@ const DEFAULTS = {
   notifyMember: "me", // Manual Test / 环境告警接收人(显示名或 memberId)
   toast: true,
   runsDir: ".qa-runs",
+  // MIANYANG-74:双 lane —— qa 跑 QA 列(8082),mt 跑 Manual Test 列(3001/8081,yangzhou-mt 检出)。
+  // 顶层 repoRoot/apiUrl/runsDir 为 qa lane 的别名(向后兼容),mt lane 独立一套。
+  lanes: {
+    qa: {
+      statusName: "QA",
+      repoRoot: "D:/code/yangzhou-qa",
+      apiUrl: "http://127.0.0.1:8082",
+      runsDir: ".qa-runs",
+    },
+    mt: {
+      statusName: "Manual Test",
+      repoRoot: "D:/code/yangzhou-mt",
+      apiUrl: "http://127.0.0.1:8081",
+      runsDir: ".mt",
+    },
+  },
   timeouts: {
     fetch: 120_000,
     build: 600_000,
@@ -44,6 +60,7 @@ export function loadConfig(env = process.env) {
   const cfg = {
     ...DEFAULTS,
     timeouts: { ...DEFAULTS.timeouts },
+    lanes: JSON.parse(JSON.stringify(DEFAULTS.lanes)), // 深拷贝:DEFAULTS.lanes 是模块级共享对象,浅拷贝会被多次 loadConfig 互写
     baseUrl: env.YZ_QA_BASE_URL ?? cred.server ?? DEFAULTS.baseUrl,
     project: env.YZ_QA_PROJECT ?? DEFAULTS.project,
     repoRoot: env.YZ_QA_REPO ?? DEFAULTS.repoRoot,
@@ -63,8 +80,20 @@ export function loadConfig(env = process.env) {
     toast: env.YZ_QA_TOAST !== "0",
     runsDir: path.resolve(DEFAULTS.repoRoot, DEFAULTS.runsDir),
   };
-  if (cfg.apiUrl.includes(":8080") || cfg.apiUrl.includes(":8081")) {
-    throw new Error(`拒绝启动:apiUrl 指向 prod/dev(${cfg.apiUrl});自动化只许 8082`);
+  // MIANYANG-74:mt lane env 覆盖(repo/api 运行态可挪,状态列名不动)
+  cfg.lanes.mt.repoRoot = env.YZ_QA_MT_REPO ?? DEFAULTS.lanes.mt.repoRoot;
+  cfg.lanes.mt.apiUrl = env.YZ_QA_MT_API_URL ?? DEFAULTS.lanes.mt.apiUrl;
+  cfg.lanes.mt.runsDir = path.resolve(cfg.lanes.mt.repoRoot, DEFAULTS.lanes.mt.runsDir);
+  cfg.lanes.qa.runsDir = path.resolve(cfg.lanes.qa.repoRoot, DEFAULTS.lanes.qa.runsDir);
+  // 守卫按 lane:qa 只许 8082,mt 只许 8081;prod(8080)任何 lane 都拒
+  for (const [name, lane] of Object.entries(cfg.lanes)) {
+    if (lane.apiUrl.includes(":8080")) {
+      throw new Error(`拒绝启动:${name} lane apiUrl 指向 prod(${lane.apiUrl})`);
+    }
+    const expect = name === "qa" ? "8082" : "8081";
+    if (!lane.apiUrl.includes(`:${expect}`)) {
+      throw new Error(`拒绝启动:${name} lane apiUrl 必须指向 :${expect}(现为 ${lane.apiUrl})`);
+    }
   }
   return cfg;
 }

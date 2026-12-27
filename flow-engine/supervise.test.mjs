@@ -456,3 +456,11 @@ test("MIANYANG-54:停滞/超限告警每小时复报,不再只发一次", async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("loadConfig:qaArgs 透传成 scriptArgs(--args 逗号串优先),boss 不串 lane 参数", () => {
+  const qa = loadConfig({});
+  assert.ok(Array.isArray(qa.scriptArgs), "scriptArgs 必须是数组");
+  assert.ok(qa.scriptArgs.includes("--mt"), "yaml 里 qaArgs 应含 --mt,否则 MT lane 永远不开");
+  assert.deepEqual(loadConfig({ args: "--mt,--once" }).scriptArgs, ["--mt", "--once"]);
+  assert.deepEqual(loadConfig({ name: "boss", args: "" }).scriptArgs, []);
+});

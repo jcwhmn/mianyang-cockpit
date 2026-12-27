@@ -229,6 +229,10 @@ export function loadConfig(opts = {}) {
   const isBoss = name === "boss";
   const script = opts.cmd ? path.resolve(opts.cmd) : isBoss ? boss.script : auto.qaScript;
   const cwd = opts.cwd ? path.resolve(opts.cwd) : isBoss ? boss.cwd : auto.qaCwd;
+  // MIANYANG-74:子进程参数(如 qa-runner 的 --mt 开 MT lane)。--args 逗号分隔优先级最高
+  const scriptArgs = opts.args
+    ? String(opts.args).split(",").map((a) => a.trim()).filter(Boolean)
+    : (isBoss ? boss.args : auto.qaArgs) ?? [];
   if (!script) throw new Error("缺少被守护脚本路径(automation.qaScript / automation.boss.script 或 --cmd)");
   if (!cwd) throw new Error("缺少工作目录(automation.qaCwd / automation.boss.cwd 或 --cwd)");
   const runsDir = auto.runsDir ? path.resolve(auto.runsDir) : "";
@@ -241,6 +245,7 @@ export function loadConfig(opts = {}) {
     name,
     notify,
     script,
+    scriptArgs,
     cwd,
     lockFile: opts.lockFile
       ? path.resolve(opts.lockFile)
@@ -410,7 +415,7 @@ function spawnChild(cfg) {
   mkdirSync(path.dirname(target), { recursive: true });
   const fd = openSync(target, "a");
   try {
-    const child = spawn(process.execPath, [cfg.script], {
+    const child = spawn(process.execPath, [cfg.script, ...(cfg.scriptArgs ?? [])], {
       cwd: cfg.cwd,
       detached: true,
       stdio: ["ignore", fd, fd],
