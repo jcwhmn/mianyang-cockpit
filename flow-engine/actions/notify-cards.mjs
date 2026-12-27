@@ -2,13 +2,15 @@
 // 幂等靠 runStep 的 finding.key(judge 已含日桶/SHA),发送失败照常落 state.failed。
 import { runStep } from "./step.mjs";
 
-const prNumberOf = (f) => Number(/#(\d+)/.exec(String(f?.detail ?? ""))?.[1] ?? 0);
-const prUrl = (ctx, num) => {
+/** MIANYANG-83:PR 号/链接解析导出给同目录 PR 通知动作复用。 */
+export const prNumberOf = (f) => Number(/#(\d+)/.exec(String(f?.detail ?? ""))?.[1] ?? 0);
+export const prUrl = (ctx, num) => {
   const repo = ctx.cfg?.vcs?.repo;
   return repo && num ? `https://github.com/${repo}/pull/${num}` : "";
 };
 
-async function sendCard(ctx, { key, intent, category, ticket, text }) {
+/** MIANYANG-83:卡发送外壳导出给同目录动作复用(alert-env/pr-closed-card/...)。 */
+export async function sendCard(ctx, { key, intent, category, ticket, text }) {
   return runStep(ctx, {
     key,
     intent,
@@ -64,3 +66,4 @@ export async function sendMergeReminder(ctx) {
   const text = `[merge-reminder] ${f.detail ?? "PR 全绿待人工合并"}${url ? `\n${url}` : ""}`;
   return sendCard(ctx, { key: f.key, intent: `合并提醒 ${f.ticket}`, category: "action", ticket: f.ticket, text });
 }
+

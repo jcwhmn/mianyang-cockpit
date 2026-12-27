@@ -13,6 +13,12 @@ import { wakeMt } from "./wake-mt.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { sendAlert } from "./alert.mjs";
 import { proposeAssignment, sendDigest, sendNudge, sendMergeReminder } from "./notify-cards.mjs";
+import { alertEnvCard } from "./alert-env.mjs";
+import { prClosedCard } from "./pr-closed-card.mjs";
+import { observeCi } from "./observe-ci.mjs";
+import { notifyBehind } from "./notify-behind.mjs";
+import { scheduleProposal } from "./schedule-proposal.mjs";
+import { reportWip } from "./report-wip.mjs";
 import { notifyManualTest } from "./mt-notice.mjs";
 import { restartQa } from "./restart-qa.mjs";
 import { qaRun } from "./qa-run.mjs";
@@ -42,6 +48,12 @@ const ACTION_MAP = {
   "qa-run": qaRun,
   "session-escalate": escalateSession,
   "notify-wake": notifyWake,
+  "alert-env": alertEnvCard,
+  "pr-closed-card": prClosedCard,
+  "observe-ci": observeCi,
+  "notify-behind": notifyBehind,
+  "schedule-proposal": scheduleProposal,
+  "report-wip": reportWip,
 };
 
 const askKeyOf = (f) => f.key ?? `${f.action}:${f.ticket ?? "global"}`;
