@@ -34,6 +34,10 @@ test("44-judge:已准备 → mt-pending 带 mt-exec 动作(key 带票 sha);失�
   assert.ok(reback, "失败必须回派");
   assert.equal(reback.action, "mt-reback");
   assert.match(reback.detail, /登录按钮无响应/);
+  const failContract = judge(base([mtTicket({ comments: [{ body: "已准备" }, { body: "不通过" }] })]));
+  const reback2 = failContract.find((x) => x.substate === "mt-reback");
+  assert.ok(reback2, "MIANYANG-75 契约结论「不通过」也必须回派");
+  assert.equal(reback2.action, "mt-reback");
   const pass = judge(base([mtTicket({ comments: [{ body: "通过" }] })]));
   assert.deepEqual(pass.filter((x) => x.action).map((x) => x.action), ["create-pr", "mt-clean"]);
 });
