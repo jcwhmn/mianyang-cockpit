@@ -1,8 +1,11 @@
 // MIANYANG-42(S7 §2.6):pid 台账 + 判活/重派/限流/停滞侧写。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { emptyState } from "../state.mjs";
-import { DEFAULT_MAX_RESPAWNS, recordSession, watchSessions } from "./session-watch.mjs";
+import { DEFAULT_MAX_RESPAWNS, recordSession, sessionCompleted, watchSessions } from "./session-watch.mjs";
 
 const ALIVE = { pid: 111, startedAt: "2026-12-26T00:00:00.000Z" };
 const DEAD = { pid: 222, startedAt: "2026-12-26T00:00:00.000Z" };
@@ -86,4 +89,39 @@ test("找不到 session JSONL(mtime=0)不误报停滞", () => {
   recordSession(st, { sessionId: "dev-X", pid: ALIVE.pid, ticket: "X", stage: "impl", action: "wake-dev" });
   const f = watchSessions({ state: st, now: 9999 * 60_000, check: liveCheck, stallMinutes: 30, statMtime: () => 0 });
   assert.equal(f.length, 0);
+});
+
+// —— MIANYANG-80:一次性会话正常收尾不重派 ——
+test("MIANYANG-80:正常完成的死会话清台账不重派;未完成照旧重派", () => {
+  const st = emptyState();
+  recordSession(st, { sessionId: "dev-DONE", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  const done = watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0, completed: () => true });
+  assert.equal(done.length, 0, "正常完成不产 respawn finding");
+  assert.equal(st.sessions["dev-DONE"], undefined, "台账清键");
+
+  recordSession(st, { sessionId: "dev-ABORT", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  const abort = watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0, completed: () => false });
+  assert.equal(abort.length, 1);
+  assert.equal(abort[0].key, "respawn:dev-ABORT:gen0");
+  assert.equal(st.sessions["dev-ABORT"].pendingRespawn, true);
+});
+
+test("MIANYANG-80:sessionCompleted 判嵌套 cwd 目录 JSONL 末条 stop;/toolUse/缺文件/空文件均 false", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "session-complete-"));
+  try {
+    const sub = path.join(dir, "--D--code-yangzhou--");
+    mkdirSync(sub);
+    const file = path.join(sub, "2026-12-28T01-00-00-000Z_dev-DONE.jsonl");
+    const stopLine = JSON.stringify({ type: "message", message: { role: "assistant", stopReason: "stop", content: [] } });
+    const toolLine = JSON.stringify({ type: "message", message: { role: "assistant", stopReason: "toolUse", content: [] } });
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "dev-DONE" })}\n${stopLine}\n`);
+    assert.equal(sessionCompleted("dev-DONE", dir), true);
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "dev-DONE" })}\n${toolLine}\n`);
+    assert.equal(sessionCompleted("dev-DONE", dir), false);
+    writeFileSync(file, "\n");
+    assert.equal(sessionCompleted("dev-DONE", dir), false, "空文件不判完成");
+    assert.equal(sessionCompleted("dev-MISSING", dir), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
