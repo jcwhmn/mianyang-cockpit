@@ -152,3 +152,33 @@ test("B4:退避记录只影响本票,其他票照跑", () => {
   ];
   assert.deepEqual(pickRunnable(rows, {}, attempted, 1_000), rows[1]);
 });
+
+// MIANYANG-74:双列取票 —— 同一 buildQueue 按 lane 状态列名各取各的,互不串列。
+test("buildQueue:Manual Test 列的票走 mt lane,不进 QA 队列", () => {
+  const entries = [
+    {
+      item: { itemId: "i1", number: 1, title: "MT 票", assignee: "QA" },
+      detail: { gitRefs: [{ kind: "branch", ref: "feat/x" }] },
+      activities: [A("status_changed", "Manual Test", "2026-12-20T01:00:00Z")],
+    },
+  ];
+  const members = [];
+  assert.equal(buildQueue({ entries, members, qaMemberName: "QA" }).length, 0);
+  const mt = buildQueue({ entries, members, qaMemberName: "QA", qaStatusName: "Manual Test" });
+  assert.equal(mt.length, 1);
+  assert.equal(mt[0].itemId, "i1");
+  assert.equal(mt[0].entryAt, "2026-12-20T01:00:00Z");
+});
+
+test("buildQueue:mt lane 返工票(进出 Manual Test 两次)同样优先", () => {
+  const mk = (itemId, at1, at2) => ({
+    item: { itemId, number: 1, title: itemId, assignee: "QA" },
+    detail: { gitRefs: [] },
+    activities: [A("status_changed", "Manual Test", at1), A("status_changed", "Manual Test", at2)],
+  });
+  const entries = [mk("a", "2026-12-20T01:00:00Z", "2026-12-20T05:00:00Z"), mk("b", "2026-12-20T03:00:00Z", null)];
+  // b 只进一次但晚于 a 的首次;a 两次 = 返工 → a 先
+  entries[1].activities = [A("status_changed", "Manual Test", "2026-12-20T03:00:00Z")];
+  const mt = buildQueue({ entries, members: [], qaMemberName: "QA", qaStatusName: "Manual Test" });
+  assert.equal(mt[0].itemId, "a");
+});
