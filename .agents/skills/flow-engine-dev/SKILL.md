@@ -10,7 +10,7 @@ description: mianyang flow-engine 的一张票怎么干（五步开工:取票 / 
 ## 0. 先读三处（不看就写码 = 返工）
 
 1. `D:/code/mianyang/AGENTS.md` §1 五条硬约束、§3 五步开工。
-2. 票面：`yz items show MIANYANG-N` —— 回读 状态 / 指派 / sprint / 描述里的验收清单。
+2. 票面：`yz items show MIANYANG-N` —— 回读四样：状态 / 指派 / sprint / 描述里的验收清单 + 预估、计划起止、依赖段 —— 起止未到或依赖票未 Done 的票不取，顺延下一张（2026-12-27 拍板）。
 3. `D:/obsidian/projects/mianyang/flow-engine-目标与验证.md` —— 你这张票对应哪个 goal（Gx），验收方式是什么。**你不许自己发明验收标准。**
 
 ## 1. 五步开工（照抄；执行序 ①→③→②→④→⑤）
@@ -22,7 +22,7 @@ YZ=C:/Users/Administrator/bin/yz.cmd
 
 # ① 取票（没有指派 → 第一步就把票指派给自己）
 node D:/code/yangzhou/script/next-work.mjs --as 老大 --repo jcwhmn/mianyang-cockpit
-$YZ items show MIANYANG-N
+$YZ items show MIANYANG-N                  # 回读四样（含预估/起止/依赖，未到期不取）
 $YZ assign MIANYANG-N 老大            # 未指派才做（老二填 老二）
 $YZ items assign MIANYANG-N "V3 FlowEngine"   # 无 sprint 才做
 
