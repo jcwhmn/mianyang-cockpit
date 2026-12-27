@@ -15,6 +15,7 @@ vcs:
 automation:
   qaScript: D:/code/mianyang/flow-engine/qa-runner/main.mjs
   qaCwd: D:/code/yangzhou-qa
+  qaArgs: ["--mt"]                    # MIANYANG-74:开 MT lane(Manual Test 列,8081/yangzhou-mt);没此项只有 QA 列
   runsDir: D:/code/yangzhou-qa/.qa-runs
   serialPort: 8082
   stateFile: D:/data/mianyang/flow/yangzhou/state.json
