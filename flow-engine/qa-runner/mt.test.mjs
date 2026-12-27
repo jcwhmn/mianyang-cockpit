@@ -76,6 +76,12 @@ test("prepMt:/api/version commit 不符 → fail-fast 且环境标 stale", async
   assert.equal(d.written().stackState, "stale");
 });
 
+test("prepMt:未注入 deps.getVersion → 抛错,不静默回退 null 伪装「栈未自证 commit」(MIANYANG-89)", async () => {
+  const d = deps();
+  delete d.getVersion;
+  await assert.rejects(() => prepMt({ repoRoot: "/x", ticket: "YPJ-1", branch: "feat/x", sha: SHA, deps: d }), /deps.getVersion/);
+});
+
 test("prepMt:detach 后 HEAD 不等于交接 sha → 中止", async () => {
   const d = deps({ headValue: SHA2 });
   const r = await prepMt({ repoRoot: "/x", ticket: "YPJ-1", sha: SHA, deps: d });
