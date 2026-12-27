@@ -1,10 +1,10 @@
 # mianyang-cockpit
 
-pi 会话记录的 web 驾驶舱。**MIANYANG-20 起数据源 = pi session JSONL(`~/.pi/agent/sessions/--<cwd 转义>--/*.jsonl`)**,按 `(path, byte offset)` 增量 tail 摄取入 sqlite;旧 `D:/data/mianyang/<project>/*.md`(recorder)不再消费、旧数据保留不删。分层表 `sessions/session_messages/session_blocks/tool_calls/session_usage` + 大块 `large_blobs`;时间线合并 session / flow actions / qa index 三路。设计见 `D:/obsidian/projects/mianyang/cockpit-设计文档.md` 与 `flow-engine-S2-cockpit-session.md`。
+pi 会话记录的 web 驾驶舱。**MIANYANG-20 起数据源 = pi session JSONL(`~/.pi/agent/sessions/--<cwd 转义>--/*.jsonl`)**,按 `(path, byte offset)` 增量 tail 摄取入 PostgreSQL;旧 `D:/data/mianyang/<project>/*.md`(recorder)不再消费、旧数据保留不删。分层表 `sessions/session_messages/session_blocks/tool_calls/session_usage` + 大块 `large_blobs`;时间线合并 session / flow actions / qa index 三路。设计见 `D:/obsidian/projects/mianyang/cockpit-设计文档.md` 与 `flow-engine-S2-cockpit-session.md`。
 
 - 后端:Spring Boot 4.2 + Kotlin 2.4(注意:Kotlin 2.5 在本机 KGP+Gradle 组合下有 KotlinToolchains 实例化 bug,勿升),gradle 多模块 `domain/persistence/api`,Gradle wrapper 9.9.3
 - 前端:Next.js 16 + React 19 + MUI 9 + TypeScript 7
-- DB:sqlite `D:/data/mianyang/mianyang.db`,Flyway 管理;SQL 全 ANSI 可移植(ADR-001,pg 迁移预留)
+- DB:共享 PostgreSQL 18.3(`localhost:5432`,库 `mianyang`,测试 `mianyang_test`;ADR-001 翻案),Flyway 管理
 
 ## 后端
 
@@ -31,9 +31,9 @@ cd mianyang-cockpit/backend
   - `GET /api/blobs/{id}` / `GET /api/records/{id}/raw` —— 大块工具输出的完整原文(懒加载;records.body 只存 ≤16KB 预览)
   - `POST /api/ingest/run` —— 手动跑一轮增量摄取(session JSONL + flow actions + qa index)
 - 注意:JSON 里错误标志叫 **`error`**(Jackson 会把 Kotlin 的 `isError` 序列化成 `error`,DTO 直接按实际形状命名);查询参数仍叫 `isError`
-- 全文搜索:FTS5 `tokenize='trigram'`(中文无需分词);**两字词(<3 字符)自动退化 LIKE**;wire 不入索引(CHECK:V2 迁移用触发器同事务维护)
+- 全文搜索:`pg_trgm` gin 索引 + `LIKE '%q%' ESCAPE` 子串匹配(中文无需分词,两字词同样可用),snippet 由 Kotlin 裁段打 `<mark>`;wire 不入索引(V2 迁移用触发器同事务维护)
 - 配置(`application.yml`):`mianyang.session-dir`(默认 `~/.pi/agent/sessions`)、`mianyang.flow-dir`(默认 `D:/data/mianyang/flow`)、`mianyang.qa-index-file`(默认 `D:/code/yangzhou-qa/.qa-runs/index.jsonl`)、`mianyang.ingest.blob-threshold`(默认 16384)
-- 测试:integration test 用临时 sqlite 库 + 临时 session 目录(fixture `session-a6a1a0c3.jsonl`),不碰真实 DB;`gradle --stop` 可清理残留 daemon
+- 测试:integration test 用共享 PG 的 `mianyang_test` 库(fixture 逐表清空,hikari pool 3)+ 临时 session 目录(fixture `session-a6a1a0c3.jsonl`),不碰 `mianyang` 真库;`gradle --stop` 可清理残留 daemon
 - 端口 8090 在 `api/src/main/resources/application.yml`
 
 ## 前端
@@ -63,7 +63,7 @@ npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数�
 | 层 | 命令 | 覆盖 |
 |---|---|---|
 | 后端 unit | `./gradlew :domain:test` | 解析器(真实 fixture)、时间线装配 |
-| 后端 integration | `./gradlew :api:test` | 摄取端到端(临时 sqlite + 临时记录目录)、API 契约、Search(中文/两字回退/wire 排除/过滤组合)、Label(CRUD 级联/标整轮/时间线携带)、Stats(手算对账) |
+| 后端 integration | `./gradlew :api:test` | 摄取端到端(`mianyang_test` + 临时记录目录)、API 契约、Search(中文/两字回退/wire 排除/过滤组合)、Label(CRUD 级联/标整轮/时间线携带)、Stats(手算对账) |
 | 前端 unit | `npm run test` | 时间格式、日期头插入、搜索片段切分 |
 | 前端 e2e | `npm run test:e2e` | 项目 → 会话 → 时间线渲染 |
 
@@ -71,7 +71,7 @@ npm run test:e2e   # e2e(需后端 8090 + 前端 3100 已启动且有真实数�
 
 ## 启动顺序
 
-**Docker(MIANYANG-62,推荐)**:cockpit 根目录 `rebuild.cmd` 一条命令 = 宿主编译(bootJar + next build)→ 打两个薄镜像 → `docker compose up -d`。数据走挂载(D:/data/mianyang、~/.pi/agent/sessions),容器重建不丢;后端路径用环境变量覆盖(`SPRING_DATASOURCE_URL=jdbc:sqlite:/data/mianyang/mianyang.db`、`MIANYANG_SESSION_DIR=/sessions`、`MIANYANG_FLOW_DIR=/data/mianyang/flow`、`MIANYANG_QA_INDEX_FILE=/qa-runs/index.jsonl`)。Docker Hub 被墙时拉不了 JDK 构建镜像,故编译留在宿主(见各 Dockerfile 注释)。
+**Docker(MIANYANG-62,推荐)**:cockpit 根目录 `rebuild.cmd` 一条命令 = 宿主编译(bootJar + next build)→ 打两个薄镜像 → `docker compose up -d`。会话数据走挂载(`~/.pi/agent/sessions`)、DB 走共享 PG,容器重建不丢;后端路径用环境变量覆盖(`SPRING_DATASOURCE_URL=jdbc:postgresql://host.docker.internal:5432/mianyang`、`SPRING_DATASOURCE_USERNAME`/`SPRING_DATASOURCE_PASSWORD`、`MIANYANG_SESSION_DIR=/sessions`、`MIANYANG_FLOW_DIR=/data/mianyang/flow`、`MIANYANG_QA_INDEX_FILE=/qa-runs/index.jsonl`)。Docker Hub 被墙时拉不了 JDK 构建镜像,故编译留在宿主(见各 Dockerfile 注释)。
 
 前台窗口方式(调试用):
 

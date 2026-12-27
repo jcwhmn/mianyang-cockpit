@@ -1,7 +1,7 @@
 @echo off
 rem Rebuild cockpit images and restart containers (MIANYANG-62):
 rem host-side build (gradle bootJar + next build) -> docker compose build -> up -d
-rem Data (sqlite / pi sessions) is in mounted dirs, rebuild never touches it.
+rem Session data is in mounted dirs and DB is in shared PostgreSQL, rebuild never touches them.
 setlocal
 cd /d %~dp0
 
