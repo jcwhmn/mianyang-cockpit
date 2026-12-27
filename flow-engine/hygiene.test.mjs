@@ -26,6 +26,15 @@ test("H3:任何测试不得引用真实 webhook/token 路径", () => {
   assert.deepEqual(offenders, [], "测试只准用 fake/missing 路径");
 });
 
+test("H5:qa-runner 交接用 40 位完整 sha(headFullSha),不用短 sha(MIANYANG-86)", () => {
+  const src = readFileSync(path.join(here, "qa-runner/main.mjs"), "utf8");
+  const block = src.match(/const handoff = buildHandoff\(\{[\s\S]*?\}\);/)?.[0] ?? "";
+  assert.ok(block, "找不到 buildHandoff 调用,检查正则");
+  // 短 sha 是 8 位,契约 handoff.mjs 只收 40 位 —— 交接必须显式取完整 sha
+  assert.match(block, /sha:\s*handoffShaFull/, "交接 sha 必须来自 headFullSha 结果");
+  assert.match(src, /const handoffShaFull = await headFullSha\(/, "交接前必须取 headFullSha");
+});
+
 test("H4:supervise.test 里每个 tick/runLoop 调用都传 deps 注入(alertFn/alive/query)或指 missing webhook", () => {
   const src = readFileSync(path.join(here, "supervise.test.mjs"), "utf8");
   // 生产默认 alertFn 会真发 Slack:测试必须注入 alertFn 或用 dryRun/missing webhookFile 挡住

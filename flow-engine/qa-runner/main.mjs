@@ -8,7 +8,7 @@ import { YzApi } from "./api.mjs";
 import { portBusy, rebuildTest, waitHealthy } from "./build.mjs";
 import { parseChecklist } from "./checklist.mjs";
 import { loadConfig } from "./config.mjs";
-import { branchDiffEmpty, checkoutDetached, diffStat, fetchPrune, hasOpenPr, headSha, remoteBranchExists } from "./git.mjs";
+import { branchDiffEmpty, checkoutDetached, diffStat, fetchPrune, hasOpenPr, headFullSha, headSha, remoteBranchExists } from "./git.mjs";
 import { buildHandoff, handoffSha, readConclusion, truncateLines } from "./handoff.mjs";
 import { fetchVersion, prepMt } from "./mt.mjs";
 import { pidAlive, waitUnlocked } from "./lock.mjs";
@@ -500,9 +500,12 @@ async function runOne({ api, cfg, state, row, me, statusId, lane }) {
       return [];
     });
     const mode = labels.some((l) => String(l?.name ?? l).includes("mt:human")) ? "3.2" : "3.1";
+    // MIANYANG-86:交接契约要求 40 位 commit,`sha` 是短 sha(展示/幂等键用),这里必须取完整 sha
+    const handoffShaFull = await headFullSha(lane.repoRoot);
+    if (!handoffShaFull) throw new Error(`交接取 40 位 sha 失败(${row.branch})`);
     const handoff = buildHandoff({
       ticket: `${cfg.project}-${row.number}`,
-      sha,
+      sha: handoffShaFull,
       branch: row.branch,
       runDir: relDir,
       auto: { e2e: e2e ? { total: e2e.total, passed: e2e.passed } : null, apiHttp: apiHttp?.summary ?? null },
