@@ -13,6 +13,7 @@ import {
   dayBucket,
   mtCleanKey,
   mtExecKey,
+  mtHumanNoticeKey,
   mtNoticeKey,
   mtRebackKey,
   notifyWakeKey,
@@ -421,7 +422,7 @@ export function judgeTicket(ticket, ctx = {}) {
       // MIANYANG-76:3.2(含 look & feel)必须人测 → mt-exec 不接管;不哑巴,发幂等 mt-notice 提醒人
       out.push(finding({
         ticket: num, substate: "mt-human-pending", priority: "P2", owner: "me", action: "mt-notice",
-        key: mtNoticeKey(num, String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8)),
+        key: mtHumanNoticeKey(num, String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8)),
         detail: "3.2 票(mt:human):含 look & feel,必须人测;不派 agent 执行会话",
       }));
     } else {

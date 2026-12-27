@@ -112,5 +112,12 @@ test("76-judge:兜底幂等 —— 人工反复推票,同 sha 只产同一条 ke
   const a = judge(base([t])).find((x) => x.substate === "mt-human-pending");
   const b = judge(base([t])).find((x) => x.substate === "mt-human-pending");
   assert.equal(a.key, b.key);
-  assert.equal(a.key, `mt-notice:YPJ-661:eef73c44`);
+  assert.equal(a.key, `mt-notice-human:YPJ-661:eef73c44`);
+});
+
+test("76-judge:3.2 准备就绪后的提醒键 ≠ 进列时 mt-notify 键(否则被 already-done 跳过)", () => {
+  const triage = judge(base([{ ...mtTicket({ labels: ["mt:human"] }), comments: [] }])).find((x) => x.substate === "mt-notify");
+  const human = judge(base([mtTicket({ labels: ["mt:human"] })])).find((x) => x.substate === "mt-human-pending");
+  assert.ok(triage && human);
+  assert.notEqual(human.key, triage.key, "两条通知不能共用幂等键");
 });
