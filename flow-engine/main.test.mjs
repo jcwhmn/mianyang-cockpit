@@ -172,6 +172,14 @@ test("A6:runOnce 用 stub 适配器:判态+policy 装饰+不改任何票面", as
   assert.equal(only.tickets.length, 1);
   assert.equal(only.tickets[0].number, "YPJ-1");
   assert.equal(only.wipCount, 1, "wipCount 按全部非 Done 票统计,不受 --only 影响");
+  // MIANYANG-83:schedule-proposal 要拿 sprint 名建议,快照必须带 sprints(此前只留 groupId 的 activeSprints)
+  const withSprints = await buildSnapshot({
+    cfg,
+    ...adapters,
+    tracker: { ...adapters.tracker, listSprints: async () => [{ groupId: "g1", name: "V3 FlowEngine", status: "active" }] },
+    opts: {}, now: NOW,
+  });
+  assert.deepEqual(withSprints.sprints, [{ groupId: "g1", name: "V3 FlowEngine", status: "active" }]);
 });
 
 test("A5 MIANYANG-37:agent-pi 等 spawn/error 事件 —— error 事件不返回 pid(空 pid 不许当成功)", async () => {

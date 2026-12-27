@@ -127,8 +127,9 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     return fallback;
   };
   const all = settle(allR, "tracker.listTickets", []) ?? [];
+  const sprints = settle(sprintsR, "tracker.listSprints", []) ?? [];
   const activeSprints = new Set(
-    (settle(sprintsR, "tracker.listSprints", []) ?? [])
+    sprints
       .filter((g) => String(g.status ?? g.state ?? "") === "active")
       .map((g) => g.groupId),
   );
@@ -267,6 +268,7 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     boardCount: boardNonDone.length,
     backlogCount: nonDone.length - boardNonDone.length,
     activeSprints: [...activeSprints],
+    sprints, // MIANYANG-83:schedule-proposal 需 sprint 名/状态(此前只留 groupId,动作拿不到建议挂哪条)
     tickets,
     qa: {
       lockPid: qa.lockPid ?? null,

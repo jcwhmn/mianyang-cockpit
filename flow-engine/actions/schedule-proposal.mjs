@@ -3,7 +3,7 @@ import { sendCard } from "./notify-cards.mjs";
 
 export async function scheduleProposal(ctx) {
   const f = ctx.finding ?? {};
-  const active = (ctx.snapshot?.sprints ?? []).find((s) => String(s?.status ?? "") === "active");
+  const active = (ctx.snapshot?.sprints ?? []).find((s) => String(s?.status ?? s?.state ?? "") === "active");
   const text =
     `[schedule-proposal] ${f.ticket} 待排期\n${f.detail ?? "To Do 无 sprint"}` +
     (active?.name ? `\n建议挂:${active.name}` : "\n当前无 active sprint");
