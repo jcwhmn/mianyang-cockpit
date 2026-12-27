@@ -79,6 +79,15 @@ export class YzApi {
   activity(itemId) {
     return this.request("GET", `/api/items/${itemId}/activity`);
   }
+  /** MIANYANG-75:票面 label(读 mt:human 定 mode);服务端无该端点/无 label → 空数组不炸。 */
+  async labels(itemId) {
+    try {
+      const r = await this.request("GET", `/api/items/${itemId}/labels`);
+      return Array.isArray(r) ? r : (Array.isArray(r?.labels) ? r.labels : []);
+    } catch {
+      return [];
+    }
+  }
   members(key) {
     return this.request("GET", `/api/projects/${key}/members`);
   }

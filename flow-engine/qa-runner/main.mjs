@@ -8,6 +8,7 @@ import { portBusy, rebuildTest, waitHealthy } from "./build.mjs";
 import { parseChecklist } from "./checklist.mjs";
 import { loadConfig } from "./config.mjs";
 import { branchDiffEmpty, checkoutDetached, diffStat, fetchPrune, hasOpenPr, headSha, remoteBranchExists } from "./git.mjs";
+import { buildHandoff, truncateLines } from "./handoff.mjs";
 import { pidAlive, waitUnlocked } from "./lock.mjs";
 import { notify } from "./notify.mjs";
 import { run } from "./proc.mjs";
@@ -322,9 +323,24 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
     await api.setStatus(row.itemId, statusId(MANUAL));
     await assignTo(api, cfg, row, cfg.notifyMember, "user");
     await api.comment(row.itemId, successComment({ number: row.number, branch: row.branch, sha, plan, e2e, apiHttp, runRelDir: relDir }));
+    // MIANYANG-75:QA → MT 交接契约 —— mode 由票面 label mt:human 定(有 = 3.2 必须人测,无 = 3.1 agent 测);
+    // fenced JSON 机器读,MT prep detach 到此 sha,不重跑 e2e/api.http(auto 只作证据)
+    const labels = await api.labels(row.itemId);
+    const mode = labels.some((l) => String(l?.name ?? l).includes("mt:human")) ? "3.2" : "3.1";
+    const handoff = buildHandoff({
+      ticket: `${cfg.project}-${row.number}`,
+      sha,
+      branch: row.branch,
+      runDir: relDir,
+      auto: { e2e: e2e ? { total: e2e.total, passed: e2e.passed } : null, apiHttp: apiHttp?.summary ?? null },
+      manualTests: plan.manualTests ?? [],
+      mode,
+    });
+    await api.comment(row.itemId, handoff);
+    log(`交接已发(mode=${mode},manualTests=${plan.manualTests?.length ?? 0})`);
     await notify(cfg, {
-      title: `${row.number} 待手工测试`,
-      lines: [row.title, ...plan.manualTests.map((t) => `· ${t}`)],
+      title: `${row.number} 待手工测试(mode=${mode})`,
+      lines: truncateLines([row.title, ...(plan.manualTests ?? []).map((t) => `· ${t}`)]),
     }).catch(() => {});
     return done("manual-test");
   }
