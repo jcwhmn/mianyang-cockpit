@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { beatIdleLanes, beatLane, laneHeartbeatFile, scanBoard } from "./main.mjs";
+import { beatIdleLanes, beatLane, laneHeartbeatFile, runMtLane, scanBoard } from "./main.mjs";
 
 const A = (kind, newValue, at) => ({ kind, oldValue: null, newValue, createdAt: at });
 
@@ -106,6 +106,51 @@ test("beatLane:两 lane 心跳各写自己 runsDir/heartbeat.log(含 lane 与 bu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// —— MIANYANG-82:MT 通过不回收派(pass 留 Manual Test 等引擎 create-pr)——
+function mtApi(comments) {
+  const calls = [];
+  return {
+    calls,
+    async comments() {
+      return comments;
+    },
+    async project() {
+      return { statuses: [{ name: "In Progress", statusId: "s-wip" }] };
+    },
+    async setStatus(...a) {
+      calls.push(["setStatus", ...a]);
+    },
+    async assign(...a) {
+      calls.push(["assign", ...a]);
+    },
+    async board() {
+      return { items: [] };
+    },
+    async applyBoardOrder(...a) {
+      calls.push(["applyBoardOrder", ...a]);
+    },
+  };
+}
+const mtCfg = { project: "YPJ", stages: { manual: "Manual Test", wip: "In Progress" } };
+const mtRow = () => ({ itemId: "i1", number: 82, title: "MT 票", branch: "feat/x", developer: { memberId: "m1" } });
+const mtHandoff = () => ({
+  body: "```json\n" + JSON.stringify({ v: 1, kind: "qa-handoff", ticket: "YPJ-82", sha: "a".repeat(40), branch: "feat/x" }) + "\n```",
+});
+
+test("runMtLane:结论=pass 不 sendBack(不 move/assign,票留 Manual Test)", async () => {
+  const api = mtApi([mtHandoff(), { body: "通过" }]);
+  await runMtLane({ api, cfg: mtCfg, lane: { name: "mt" }, row: mtRow() });
+  assert.deepEqual(api.calls, []);
+});
+
+test("runMtLane:结论=fail 仍回派 In Progress + 原开发者", async () => {
+  const json = JSON.stringify({ v: 1, kind: "mt-result", items: [{ item: "a", expected: "b", actual: "c", repro: "d" }] });
+  const api = mtApi([mtHandoff(), { body: "```json\n" + json + "\n```" }, { body: "不通过" }]);
+  await runMtLane({ api, cfg: mtCfg, lane: { name: "mt" }, row: mtRow() });
+  assert.deepEqual(api.calls[0], ["setStatus", "i1", "s-wip"]);
+  assert.deepEqual(api.calls[1], ["assign", "i1", "m1"]);
 });
 
 test("beatIdleLanes:只刷 !busy lane;busy lane 卡死不刷新", () => {
