@@ -1,8 +1,11 @@
 // MIANYANG-42(S7 §2.6):pid 台账 + 判活/重派/限流/停滞侧写。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { emptyState } from "../state.mjs";
-import { DEFAULT_MAX_RESPAWNS, recordSession, watchSessions } from "./session-watch.mjs";
+import { DEFAULT_MAX_RESPAWNS, recordSession, sessionCompleted, watchSessions } from "./session-watch.mjs";
 
 const ALIVE = { pid: 111, startedAt: "2026-12-26T00:00:00.000Z" };
 const DEAD = { pid: 222, startedAt: "2026-12-26T00:00:00.000Z" };
@@ -37,7 +40,7 @@ test("死亡会话 → 重派 finding(带接着做别重写);重复扫描不重�
   assert.equal(f2.length, 0, "1h 内不重发,防风暴");
 });
 
-test("重派窗口过期(>1h)后再发;respawns 达上限 → session-exhausted 告警一次", () => {
+test("重派窗口过期(>1h)后再发;respawns 达上限 → session-exhausted 升级一次(MIANYANG-68:走 session-escalate 动作)", () => {
   const st = emptyState();
   recordSession(st, { sessionId: "dev-A", pid: DEAD.pid, ticket: "A", stage: "impl", action: "wake-dev" });
   watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0 });
@@ -47,7 +50,7 @@ test("重派窗口过期(>1h)后再发;respawns 达上限 → session-exhausted 
   st.sessions["dev-A"].respawns = DEFAULT_MAX_RESPAWNS;
   const f3 = watchSessions({ state: st, now: 2000 * 60_000, check: liveCheck, stallMinutes: 0 });
   assert.equal(f3.length, 1);
-  assert.equal(f3[0].action, "alert");
+  assert.equal(f3[0].action, "session-escalate");
   assert.equal(f3[0].substate, "session-exhausted");
   const f4 = watchSessions({ state: st, now: 3000 * 60_000, check: liveCheck, stallMinutes: 0 });
   assert.equal(f4.length, 0, "exhausted 只报一次");
@@ -86,4 +89,58 @@ test("找不到 session JSONL(mtime=0)不误报停滞", () => {
   recordSession(st, { sessionId: "dev-X", pid: ALIVE.pid, ticket: "X", stage: "impl", action: "wake-dev" });
   const f = watchSessions({ state: st, now: 9999 * 60_000, check: liveCheck, stallMinutes: 30, statMtime: () => 0 });
   assert.equal(f.length, 0);
+});
+
+// —— MIANYANG-80:一次性会话正常收尾不重派 ——
+test("MIANYANG-80:正常完成的死会话清台账不重派;未完成照旧重派", () => {
+  const st = emptyState();
+  recordSession(st, { sessionId: "dev-DONE", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  const done = watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0, completed: () => true });
+  assert.equal(done.length, 0, "正常完成不产 respawn finding");
+  assert.equal(st.sessions["dev-DONE"], undefined, "台账清键");
+
+  recordSession(st, { sessionId: "dev-ABORT", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  const abort = watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0, completed: () => false });
+  assert.equal(abort.length, 1);
+  assert.equal(abort[0].key, "respawn:dev-ABORT:gen0");
+  assert.equal(st.sessions["dev-ABORT"].pendingRespawn, true);
+});
+
+test("MIANYANG-80:sessionCompleted 判嵌套 cwd 目录 JSONL 末条 stop;/toolUse/缺文件/空文件均 false", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "session-complete-"));
+  try {
+    const sub = path.join(dir, "--D--code-yangzhou--");
+    mkdirSync(sub);
+    const file = path.join(sub, "2026-12-28T01-00-00-000Z_dev-DONE.jsonl");
+    const stopLine = JSON.stringify({ type: "message", message: { role: "assistant", stopReason: "stop", content: [] } });
+    const toolLine = JSON.stringify({ type: "message", message: { role: "assistant", stopReason: "toolUse", content: [] } });
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "dev-DONE" })}\n${stopLine}\n`);
+    assert.equal(sessionCompleted("dev-DONE", dir), true);
+    writeFileSync(file, `${JSON.stringify({ type: "session", id: "dev-DONE" })}\n${toolLine}\n`);
+    assert.equal(sessionCompleted("dev-DONE", dir), false);
+    writeFileSync(file, "\n");
+    assert.equal(sessionCompleted("dev-DONE", dir), false, "空文件不判完成");
+    assert.equal(sessionCompleted("dev-MISSING", dir), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MIANYANG-81:同 sessionId 多个 JSONL → 取 mtime 最新(旧残缺文件不遮蔽新完成文件)", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "session-newest-"));
+  try {
+    const sub = path.join(dir, "--D--code-yangzhou-wt-663--");
+    mkdirSync(sub);
+    const oldFile = path.join(sub, "2026-12-26T01-45-04-782Z_dev-YPJ-663.jsonl");
+    const newFile = path.join(sub, "2026-12-26T16-23-26-571Z_dev-YPJ-663.jsonl");
+    const toolRes = JSON.stringify({ type: "message", message: { role: "toolResult", content: [] } });
+    const stopLine = JSON.stringify({ type: "message", message: { role: "assistant", stopReason: "stop", content: [] } });
+    writeFileSync(oldFile, `${toolRes}\n`);
+    writeFileSync(newFile, `${stopLine}\n`);
+    utimesSync(oldFile, new Date(1000), new Date(1000));
+    utimesSync(newFile, new Date(2000), new Date(2000));
+    assert.equal(sessionCompleted("dev-YPJ-663", dir), true, "应看较新的 completed 文件");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

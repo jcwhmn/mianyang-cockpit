@@ -62,8 +62,14 @@ export const reworkKey = (ticket, runId) => `rework:${ticket}:${runId}`;
 export const specKey = (ticket, round) => `spec:${ticket}:v${round}`;
 export const wakeDevKey = (ticket, stage, round = 1) => `wake-dev:${ticket}:${stage}:v${round}`;
 export const mtPrepKey = (ticket) => `mt-prep:${ticket}`;
+// MIANYANG-77:未读通知唤醒(原 wake-watcher 独有能力并入 judge);幂等键 = notificationId
+export const notifyWakeKey = (notificationId) => `notify-wake:${notificationId}`;
 export const mtCleanKey = (ticket) => `mt-clean:${ticket}`;
 export const mtExecKey = (ticket, sha) => `mt-exec:${ticket}:${sha}`;
+// MIANYANG-16:手测呼叫 —— 同票同 sha 只呼一次,rework 出新 commit 再呼。
+export const mtNoticeKey = (ticket, sha) => `mt-notice:${ticket}:${sha}`;
+// MIANYANG-76:3.2 准备就绪后的人测提醒独立键 —— 不能复用进列时的 mtNoticeKey(会 already-done 被跳过)
+export const mtHumanNoticeKey = (ticket, sha) => `mt-notice-human:${ticket}:${sha}`;
 export const mtRebackKey = (ticket, sha) => `mt-reback:${ticket}:${sha}`;
 export const dispatchKey = (ticket) => `dispatch:${ticket}`;
 export const fallbackDoneKey = (ticket, prSha) => `fallback-done:${ticket}:${prSha}`;

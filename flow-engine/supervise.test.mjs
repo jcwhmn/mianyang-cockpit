@@ -214,8 +214,8 @@ test("checkLockOwner:pid 存在 ∧ 启动时间 ∧ 命令行匹配", () => {
   assert.equal(checkLockOwner(lock, { query: () => { throw new Error("ps"); }, alive }).reason, "probe-error");
   // 旧锁只有 pid:用 expectedScript 匹配命令行
   const legacy = { pid: 1234, startedAtMs: 0, script: "" };
-  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/yangzhou/script/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe D:/code/yangzhou/script/qa-runner/main.mjs" }), alive }).alive, true);
-  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/yangzhou/script/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe C:/other/foo.mjs" }), alive }).alive, false);
+  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/mianyang/flow-engine/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe D:/code/mianyang/flow-engine/qa-runner/main.mjs" }), alive }).alive, true);
+  assert.equal(checkLockOwner(legacy, { expectedScript: "D:/code/mianyang/flow-engine/qa-runner/main.mjs", query: () => info({ commandLine: "node.exe C:/other/foo.mjs" }), alive }).alive, false);
 });
 
 test("checkLockOwner:真实 Windows 进程 —— pid 复用场景不得误判存活", () => {
@@ -452,6 +452,89 @@ test("MIANYANG-54:停滞/超限告警每小时复报,不再只发一次", async 
     logs.length = 0;
     await tick(cfg, state, (m) => logs.push(m), deps);
     assert.ok(!logs.some((l) => l.includes("ALERT 停滞")), "1 小时内不重发");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig:qaArgs 透传成 scriptArgs(--args 逗号串优先),boss 不串 lane 参数", () => {
+  const qa = loadConfig({});
+  assert.ok(Array.isArray(qa.scriptArgs), "scriptArgs 必须是数组");
+  assert.ok(qa.scriptArgs.includes("--mt"), "yaml 里 qaArgs 应含 --mt,否则 MT lane 永远不开");
+  assert.deepEqual(loadConfig({ args: "--mt,--once" }).scriptArgs, ["--mt", "--once"]);
+  assert.deepEqual(loadConfig({ name: "boss", args: "" }).scriptArgs, []);
+});
+
+// —— MIANYANG-79:supervise 分 lane 心跳/锁 ——
+test("MIANYANG-79:loadConfig 解析 supervise.lanes(两 lane 锁+心跳);boss 无 lanes", () => {
+  const cfg = loadConfig({});
+  assert.deepEqual(cfg.lanes.map((l) => l.name), ["qa", "mt"]);
+  assert.ok(cfg.lanes[0].lockFile.replace(/\\/g, "/").endsWith(".qa-runs/qa-runner.lock"));
+  assert.ok(cfg.lanes[0].heartbeatFile.replace(/\\/g, "/").endsWith(".qa-runs/heartbeat.log"));
+  assert.ok(cfg.lanes[1].heartbeatFile.replace(/\\/g, "/").endsWith(".mt/heartbeat.log"));
+  assert.deepEqual(loadConfig({ name: "boss" }).lanes, []);
+});
+
+function laneTickFixture(dir, { dryRun = false, staleHot = false } = {}) {
+  const now = Date.now();
+  const mainHb = path.join(dir, "obj-hb.log");
+  writeFileSync(mainHb, "[qa] idle poll…\n");
+  const lockFile = path.join(dir, "obj.lock");
+  writeFileSync(lockFile, JSON.stringify({ pid: 4321, startedAt: new Date(now).toISOString(), script: "/x/obj.mjs" }));
+  const mtLock = path.join(dir, "mt.lock");
+  const mtHb = path.join(dir, "mt-hb.log");
+  const cfg = {
+    name: "obj", script: "/x/obj.mjs", cwd: dir, lockFile, heartbeatFile: mainHb,
+    logFile: path.join(dir, "sup.log"), stateFile: path.join(dir, "sup.state.json"), childLogFile: mainHb,
+    webhookFile: path.join(dir, "missing-webhook.txt"), dryRun, once: false, intervalMs: 1, staleMinutes: 15,
+    maxRestartsPerHour: 1, idleRounds: 3, idleMarker: "idle poll", queueProbe: null,
+    lanes: [{ name: "mt", lockFile: mtLock, heartbeatFile: mtHb }],
+  };
+  const state = {
+    restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: false, limitAlerted: false, adoptLogged: true,
+    startedAt: staleHot ? now - 2 * 3_600_000 : now, adoptedAt: staleHot ? now - 2 * 3_600_000 : 0,
+  };
+  const deps = {
+    alive: (pid) => pid === 4321,
+    query: () => ({ pid: 4321, createdAtMs: now, commandLine: "node.exe /x/obj.mjs" }),
+  };
+  return { cfg, state, deps, mtLock, mtHb, logs: [] };
+}
+
+test("MIANYANG-79:tick 单 lane 心跳过期独立告警(只报一次),心跳恢复复位", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "supervise-lane-hb-"));
+  try {
+    const { cfg, state, deps, mtHb, logs } = laneTickFixture(dir, { staleHot: true });
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.ok(logs.some((l) => l.includes("ALERT lane mt 停滞")), "MT 心跳停更 → 独立 lane 告警");
+    assert.equal(state.laneStalls.mt.stallAlerted, true);
+    const n1 = logs.filter((l) => l.includes("ALERT lane mt 停滞")).length;
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.equal(logs.filter((l) => l.includes("ALERT lane mt 停滞")).length, n1, "1 小时内不重发");
+    writeFileSync(mtHb, "[mt] fresh heartbeat\n");
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.ok(logs.some((l) => l.includes("lane mt heartbeat recovered")));
+    assert.equal(state.laneStalls.mt.stallAlerted, false, "恢复后复位可再报");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MIANYANG-79:tick 死 PID lane 锁清理;dryRun 只留痕不删锁", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "supervise-lane-lock-"));
+  try {
+    const { cfg, state, deps, mtLock, logs } = laneTickFixture(dir, { staleHot: false });
+    writeFileSync(mtLock, JSON.stringify({ pid: 9999 }));
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.equal(existsSync(mtLock), false, "死 PID lane 锁被清");
+    assert.ok(logs.some((l) => l.includes("stale lane lock:mt pid=9999 reason=dead")));
+
+    writeFileSync(mtLock, JSON.stringify({ pid: 9999 }));
+    cfg.dryRun = true;
+    logs.length = 0;
+    await tick(cfg, state, (m) => logs.push(m), deps);
+    assert.equal(existsSync(mtLock), true, "dryRun 不删锁文件");
+    assert.ok(logs.some((l) => l.includes("stale lane lock:mt pid=9999 reason=dead")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

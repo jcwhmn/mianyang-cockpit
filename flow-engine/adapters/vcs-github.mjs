@@ -167,6 +167,12 @@ export function createVcs(cfg, deps = {}) {
       const r = await exec("git", ["-C", repoRoot, "worktree", "list", "--porcelain"]);
       return parseWorktrees(r.stdout);
     },
+    /** MIANYANG-68:主 checkout 当前分支 —— dispatch/wake-dev 拉会话前的守卫用(不在这就不放行)。 */
+    async currentBranch() {
+      if (!repoRoot) return null;
+      const r = await exec("git", ["-C", repoRoot, "rev-parse", "--abbrev-ref", "HEAD"]);
+      return String(r?.stdout ?? "").trim() || null;
+    },
     async branchFiles(branch) {
       if (!repoRoot || !branch) return [];
       try {

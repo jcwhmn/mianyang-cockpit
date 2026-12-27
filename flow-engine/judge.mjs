@@ -13,14 +13,22 @@ import {
   dayBucket,
   mtCleanKey,
   mtExecKey,
+  mtHumanNoticeKey,
+  mtNoticeKey,
   mtRebackKey,
-  proposalKey,
+  notifyWakeKey,
   qaRunKey,
+  dispatchKey,
   reworkKey,
   specKey,
 } from "./state.mjs";
 
 const PRIORITIES = { P0: 0, P1: 1, P2: 2, P3: 3, P4: 4 };
+/** MIANYANG-76:票面 label 是否含 mt:human(3.2 含 look & feel → 必须人测,不派 agent 执行会话)。 */
+export function hasMtHuman(ticket) {
+  const labels = ticket?.labels ?? [];
+  return labels.some((l) => String(l?.name ?? l).trim() === "mt:human");
+}
 const DEFAULT_STAGES = {
   todo: "To Do",
   wip: "In Progress",
@@ -30,10 +38,10 @@ const DEFAULT_STAGES = {
   done: "Done",
 };
 
-function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null }) {
+function finding({ ticket = null, scope = "ticket", substate, priority, owner, action = null, key = null, detail = "", revert = null, stage = null }) {
   // MIANYANG-64:judge 声明过的动作登记到模块级集合,供启动/每轮自检比对 ACTION_MAP(不写就会静默 no-impl)
   if (action) DECLARED_JUDGE_ACTIONS.add(action);
-  return { scope, ticket, substate, priority, owner, action, key, detail, revert, tier: null };
+  return { scope, ticket, substate, priority, owner, action, key, detail, revert, stage, tier: null };
 }
 
 // 声明是静态的,随 judge() 调用只增不减;暴露只读视图
@@ -44,6 +52,37 @@ export function judgeDeclaredActions() {
 
 const bodyOf = (c) => String(c?.body ?? "");
 const lastOf = (arr) => (arr && arr.length ? arr[arr.length - 1] : null);
+
+// MIANYANG-65:与 dispatch.mjs sortByBoard 同口径 —— boardOrder 升序(缺失沉底),同序按票号
+const dispatchOrderOf = (t) => {
+  const v = t?.boardOrder;
+  if (v === null || v === undefined || v === "") return Number.MAX_SAFE_INTEGER;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+};
+const dispatchNumOf = (s) => {
+  const m = /(\d+)\s*$/.exec(String(s ?? ""));
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+};
+
+/** MIANYANG-65:自动派活候选 —— To Do + 未 blocked + 无分支/worktree。 */
+function dispatchCandidates(ctx, stages) {
+  return (ctx.tickets ?? []).filter((t) => {
+    if (t.status !== stages.todo) return false;
+    if (t.blocked) return false;
+    if ((t.blockedBy ?? []).length) return false;
+    const branchRef = (t.gitRefs ?? []).find((g) => g.kind === "branch")?.ref ?? t.branch ?? null;
+    return !branchRef && !t.worktreeResidual;
+  });
+}
+
+/** MIANYANG-65:看板序最前的候选才挂 dispatch action(每轮最多派 1 张)。 */
+function isDispatchChampion(ticket, candidates) {
+  const best = [...candidates].sort(
+    (a, b) => dispatchOrderOf(a) - dispatchOrderOf(b) || dispatchNumOf(a.number) - dispatchNumOf(b.number),
+  )[0];
+  return Boolean(best) && best.number === ticket.number;
+}
 
 function commentHas(comments, re) {
   return (comments ?? []).some((c) => re.test(bodyOf(c)));
@@ -164,6 +203,11 @@ function prFinding(num, pr, ctx) {
       ticket: num, substate: "green-ready", priority: "P3", owner: "me", action: "merge-pr",
       key: `merge:${pr.number}:${pr.headSha ?? "nosha"}`, detail: `PR #${pr.number} 全绿待人工合并`,
     }));
+    // MIANYANG-67:merge-pr 是 never(不自动合),通知走 auto 的 merge-reminder,否则全绿也无人知
+    out.push(finding({
+      ticket: num, substate: "green-ready", priority: "P3", owner: "me", action: "merge-reminder",
+      key: `merge-reminder:${pr.number}:${pr.headSha ?? "nosha"}`, detail: `PR #${pr.number} 全绿待人工合并`,
+    }));
   }
   return out;
 }
@@ -230,7 +274,7 @@ export function judgeTicket(ticket, ctx = {}) {
     if (!ticket.assignee) {
       out.push(finding({
         ticket: num, substate: "unassigned", priority: "P2", owner: "boss", action: "proposal",
-        key: proposalKey(num), detail: "To Do 未派工(提案)",
+        key: `proposal:${num}:${dayBucket(ctx.now)}`, detail: "To Do 未派工(提案)",
       }));
     }
     if (!ticket.sprintId) {
@@ -245,11 +289,22 @@ export function judgeTicket(ticket, ctx = {}) {
     if (ticket.overdue) {
       out.push(finding({ ticket: num, substate: "overdue", priority: "P4", owner: "boss", action: "digest", key: `digest:${dayBucket(ctx.now)}:${num}`, detail: "overdue" }));
     }
-    if (ticket.assignee && !ticket.blocked) {
-      const wipLimit = ctx.wipLimit;
-      if (Number.isFinite(wipLimit) && ctx.wipCount >= wipLimit) {
-        out.push(finding({ ticket: num, substate: "wip-full", priority: "P1", owner: "boss", action: "report-wip", detail: `WIP 已满(${ctx.wipCount}/${wipLimit})` }));
-      } else {
+    const wipLimit = ctx.wipLimit;
+    const wipFull = Number.isFinite(wipLimit) && ctx.wipCount >= wipLimit;
+    if (ticket.assignee && !ticket.blocked && wipFull) {
+      out.push(finding({ ticket: num, substate: "wip-full", priority: "P1", owner: "boss", action: "report-wip", detail: `WIP 已满(${ctx.wipCount}/${wipLimit})` }));
+    } else if (!ticket.blocked && !(ticket.blockedBy ?? []).length && !wipFull) {
+      // MIANYANG-65(G3):自动派活 —— WIP 有余量 + 未 blocked + 无分支/worktree;只有看板序冠军挂 dispatch action(每轮最多 1 张)
+      const cands = dispatchCandidates(ctx, stages);
+      const me = cands.find((t) => t.number === num);
+      if (me && isDispatchChampion(me, cands)) {
+        out.push(finding({
+          ticket: num, substate: "ready", priority: "P1", owner: "boss", action: "dispatch",
+          key: dispatchKey(num), detail: "自动派活:建分支→worktree→In Progress",
+        }));
+      } else if (me && ticket.assignee) {
+        out.push(finding({ ticket: num, substate: "ready", priority: "P1", owner: "developer", detail: "可开工(排队,下轮自动派)" }));
+      } else if (!me && ticket.assignee) {
         out.push(finding({ ticket: num, substate: "ready", priority: "P1", owner: "developer", detail: "可开工(建分支→spec)" }));
       }
     }
@@ -280,11 +335,32 @@ export function judgeTicket(ticket, ctx = {}) {
         impact: specSummary(ticket),
       }));
     }
+    // MIANYANG-65(G3):In Progress + worktree 已备 + 分支无 spec/实现 commit → 起草 spec(与原 planWakeFindings 同条件,收敛到 judge)
+    if (ticket.worktreeResidual && branch && !spec.hasSpecCommit && !spec.hasImplCommit && !spec.lastRejected) {
+      out.push(finding({
+        ticket: num, substate: "spec-draft", priority: "P1", owner: "developer", action: "wake-dev",
+        key: `spec-draft:${num}`, stage: "spec-draft", detail: "worktree 已备,分支无 spec/实现 commit,唤 dev 起草",
+      }));
+    }
     const staleDays = Number(limits.staleDays ?? 3);
     if (Number.isFinite(Number(ticket.daysSinceCommit)) && Number(ticket.daysSinceCommit) >= staleDays) {
       out.push(finding({
         ticket: num, substate: "stale", priority: "P2", owner: "boss", action: "nudge",
         key: alertKey("stale", num, dayBucket(ctx.now)), detail: `In Progress ${ticket.daysSinceCommit} 天无 commit`,
+      }));
+    }
+    // MIANYANG-68(G4):无活会话(台账 pid 全死/压根没登记)+ 票 1h 无 activity → 会话丢了,重派 dev
+    // 与 planWakeFindings 的 spec-draft 互斥:这里只管「分支已有 spec/实现 commit」的票(空白票另有出口)
+    const lostMinutes = Number(limits.sessionLostMinutes ?? 60);
+    const lastActivityMs = Number(ticket.lastActivityMs ?? 0);
+    const idleMin = lastActivityMs > 0 ? (ctx.now - lastActivityMs) / 60_000 : Number.POSITIVE_INFINITY;
+    const hasWork = spec.hasSpecCommit || spec.hasImplCommit;
+    // sessionHealthy 必须由快照显式给出(undefined = 尚未采集,不猜「丢了」)
+    if (hasWork && ticket.sessionHealthy === 0 && idleMin >= lostMinutes) {
+      out.push(finding({
+        ticket: num, substate: "session-lost", priority: "P1", owner: "developer", action: "wake-dev",
+        key: `session-lost:${num}:${hourBucket(ctx.now)}`, stage: spec.hasImplCommit ? "impl" : "spec-draft",
+        detail: `In Progress 无活会话且 ${Number.isFinite(idleMin) ? `${Math.floor(idleMin)} 分钟` : "从未"}无 activity:重派 dev 接着做`,
       }));
     }
     return out;
@@ -330,11 +406,24 @@ export function judgeTicket(ticket, ctx = {}) {
         ticket: num, substate: "mt-triage", priority: "P1", owner: "boss", action: "mt-prep-request",
         key: `mt-triage:${num}`, detail: "Manual Test 待分诊(缺省转 me)",
       }));
+      // MIANYANG-16:刚进 Manual Test 就要叫到人 —— 同轮 Slack + 本机 toast(纯通知,不改票)
+      out.push(finding({
+        ticket: num, substate: "mt-notify", priority: "P2", owner: "me", action: "mt-notice",
+        key: mtNoticeKey(num, String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8)),
+        detail: "票转 Manual Test:呼叫用户手测(Slack + 本机 toast)",
+      }));
     } else if (ctx.mtEnv?.commit && (ticket.headSha ?? ticket.pr?.headSha) && ctx.mtEnv.commit !== (ticket.headSha ?? ticket.pr?.headSha)) {
       // MIANYANG-45:环境准入 —— dev 跑的不是票 HEAD,拒测重备
       out.push(finding({
         ticket: num, substate: "mt-stale-env", priority: "P1", owner: "boss", action: "mt-prep-request",
         key: `mt-env:${num}:${ctx.mtEnv.commit.slice(0, 8)}`, detail: `dev 环境 commit ${ctx.mtEnv.commit.slice(0, 8)} ≠ 票 HEAD ${(ticket.headSha ?? ticket.pr?.headSha).slice(0, 8)}:拒测,mt-prep 需 rebase/rebuild`,
+      }));
+    } else if (hasMtHuman(ticket)) {
+      // MIANYANG-76:3.2(含 look & feel)必须人测 → mt-exec 不接管;不哑巴,发幂等 mt-notice 提醒人
+      out.push(finding({
+        ticket: num, substate: "mt-human-pending", priority: "P2", owner: "me", action: "mt-notice",
+        key: mtHumanNoticeKey(num, String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8)),
+        detail: "3.2 票(mt:human):含 look & feel,必须人测;不派 agent 执行会话",
       }));
     } else {
       // MIANYANG-44:已准备后不再纯等待 —— 派手测执行会话(tier 由 policy 定,auto 即无人值守)
@@ -451,12 +540,24 @@ export function judge(snapshot) {
     wipLimit: snapshot.wipLimit ?? null,
     closeStepsDone: snapshot.closeStepsDone ?? null,
     mtEnv: snapshot.mtEnv ?? null, // MIANYANG-45:dev 环境版本比对
+    notifications: snapshot.notifications ?? null, // MIANYANG-77:未读通知唤醒
     wipCount,
+    tickets,
     now,
   };
   const out = [];
   for (const t of tickets) out.push(...judgeTicket(t, ctx));
   out.push(...judgeGlobal(snapshot, ctx));
+  // MIANYANG-77:未读通知 → 唤醒(原 wake-watcher 唯一独有能力并入);幂等键 notificationId,重复执行由 state.actions 拦
+  for (const n of snapshot.notifications ?? []) {
+    if (n.read || n.notificationId == null) continue;
+    const summary = `${n.number ?? ""} ${n.kind ?? ""}${n.oldValue != null || n.newValue != null ? ` ${n.oldValue ?? ""}→${n.newValue ?? ""}` : ""}`.replace(/\s+/g, " ").trim().slice(0, 200);
+    out.push(finding({
+      scope: "global", ticket: null, substate: "notify-wake", priority: "P2", owner: "boss",
+      action: "notify-wake", key: notifyWakeKey(n.notificationId),
+      detail: `未读通知:${summary}`, revert: "无需回退(纯唤醒,重发无副作用)",
+    }));
+  }
   out.sort((a, b) => {
     const pa = PRIORITIES[a.priority] ?? 9;
     const pb = PRIORITIES[b.priority] ?? 9;

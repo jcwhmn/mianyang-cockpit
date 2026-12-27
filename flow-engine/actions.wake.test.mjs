@@ -7,6 +7,7 @@ import test from "node:test";
 import { buildStagePrompt, planWakeFindings, resolveTicketWorktree, stageOfFinding } from "./actions/wake-dev.mjs";
 import { buildMtPrompt } from "./actions/wake-mt.mjs";
 import { executeActions, executeApprovedAsks } from "./actions/index.mjs";
+import { judge } from "./judge.mjs";
 import { consumeSignals } from "./signals.mjs";
 import { emptyState, mtCleanKey, mtPrepKey, saveState } from "./state.mjs";
 import { runOnce } from "./main.mjs";
@@ -176,27 +177,32 @@ test("S7-2 spec 多轮:v1 打回→v2 revise-spec→通过→impl,同一 dev ses
   assert.equal(ledgerLines(env.cfg.automation.ledgerFile).length, 2);
 });
 
-test("S7-3 spec-draft:In Progress + worktree 已备 + 无 spec → 1 次;无 worktree/已有 spec 不拉", async () => {
+test("S7-3 spec-draft(MIANYANG-65 收敛到 judge):In Progress + worktree 已备 + 无 spec → 1 次;无 worktree/已有 spec 不拉", async () => {
   const wt = "D:/code/yangzhou-wt-11";
   const env = setup({ worktrees: [{ path: wt, branch: "feat/YPJ-11-x" }] });
   const ticket = wipTicket("YPJ-11", { branchFiles: [], spec: { round: 1, approved: false, hasSpecCommit: false, hasImplCommit: false } });
-  const snap = env.snapshot([ticket]);
-  const findings = planWakeFindings({ snapshot: snap, state: env.state });
+  const snap = () => ({
+    ...env.snapshot([ticket]),
+    qa: { lockAlive: true, idleCount: 0, stalled: false, queueNonEmpty: false },
+  });
+  const findings = judge(snap()).filter((f) => f.substate === "spec-draft");
   assert.equal(findings.length, 1);
   assert.equal(findings[0].stage, "spec-draft");
-  assert.equal(findings[0].key, "wake-dev:YPJ-11:spec-draft:v1");
-  await executeActions(findings, env.ctx({ snapshot: snap }));
+  assert.equal(findings[0].key, "spec-draft:YPJ-11");
+  await executeActions(findings, env.ctx({ snapshot: snap() }));
   assert.equal(env.spawns.length, 1);
   assert.equal(env.spawns[0].sessionId, "dev-YPJ-11");
   assert.equal(env.spawns[0].cwd, wt);
   assert.match(env.spawns[0].prompt, /只写 spec,不写实现;写完 commit spec 并退出/);
-  await executeActions(findings, env.ctx({ snapshot: snap }));
+  await executeActions(findings, env.ctx({ snapshot: snap() }));
   assert.equal(env.spawns.length, 1, "幂等");
 
-  const noWt = planWakeFindings({ snapshot: env.snapshot([wipTicket("YPJ-12", { branchFiles: [], worktreeResidual: false })]), state: env.state });
-  assert.equal(noWt.filter((f) => f.ticket === "YPJ-12").length, 0);
-  const hasSpec = planWakeFindings({ snapshot: env.snapshot([wipTicket("YPJ-13")]), state: env.state });
-  assert.equal(hasSpec.filter((f) => f.ticket === "YPJ-13").length, 0);
+  const noWtTicket = wipTicket("YPJ-12", { branchFiles: [], worktreeResidual: false });
+  const noWt = judge({ ...env.snapshot([noWtTicket]), qa: { lockAlive: true, idleCount: 0, stalled: false, queueNonEmpty: false } }).filter((f) => f.substate === "spec-draft");
+  assert.equal(noWt.length, 0);
+  const hasSpecTicket = wipTicket("YPJ-13");
+  const hasSpec = judge({ ...env.snapshot([hasSpecTicket]), qa: { lockAlive: true, idleCount: 0, stalled: false, queueNonEmpty: false } }).filter((f) => f.substate === "spec-draft");
+  assert.equal(hasSpec.length, 0);
 });
 
 test("S7-4 返工/修 CI/冲突 finding → 正确 stage、prompt 与幂等键", async () => {

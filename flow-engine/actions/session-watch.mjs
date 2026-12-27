@@ -1,6 +1,6 @@
 // MIANYANG-42(spec flow-engine-S7-dev-session.md §2.6):会话存活看护。
 // spawn 落 pid 台账(dev/mt 同协议),每轮身份判活;死亡/停滞 → 自动重派同阶段(限流防风暴)。
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { checkLockOwner, pidAlive } from "../pidlock.mjs";
@@ -28,13 +28,65 @@ export function recordSession(state, { sessionId, pid, ticket, stage, cwd = null
   return true;
 }
 
-function sessionJsonlMtime(sessionId, dir = null) {
+/** MIANYANG-80/81:pi 会话文件在 <sessions>/<cwd-编码>/<时间>_<sessionId>.jsonl;同 id 多轮会留多文件,取 mtime 最新。 */
+function findSessionFile(sessionId, base) {
+  const hits = [];
   try {
-    const base = dir ?? path.join(os.homedir(), ".pi", "agent", "sessions");
-    const hit = readdirSync(base).find((f) => f.includes(sessionId));
-    return hit ? statSync(path.join(base, hit)).mtimeMs : 0;
+    const entries = readdirSync(base, { withFileTypes: true });
+    for (const e of entries) {
+      if (e.isFile() && e.name.includes(sessionId) && e.name.endsWith(".jsonl")) hits.push(path.join(base, e.name));
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const sub = path.join(base, e.name);
+      try {
+        for (const f of readdirSync(sub)) {
+          if (f.includes(sessionId) && f.endsWith(".jsonl")) hits.push(path.join(sub, f));
+        }
+      } catch {
+        /* 子目录不可读继续 */
+      }
+    }
+  } catch {
+    /* sessions 目录不存在 */
+  }
+  if (!hits.length) return "";
+  const mtime = (f) => {
+    try {
+      return statSync(f).mtimeMs || 0;
+    } catch {
+      return 0;
+    }
+  };
+  hits.sort((a, b) => mtime(b) - mtime(a) || b.localeCompare(a));
+  return hits[0];
+}
+
+function sessionJsonlMtime(sessionId, dir = null) {
+  const base = dir ?? path.join(os.homedir(), ".pi", "agent", "sessions");
+  const file = findSessionFile(sessionId, base);
+  if (!file) return 0;
+  try {
+    return statSync(file).mtimeMs || 0;
   } catch {
     return 0;
+  }
+}
+
+/** MIANYANG-80:一次性 pi 会话正常收尾 = 末条记录 assistant 且 stopReason=stop;找不到/坏文件不猜(false)。 */
+export function sessionCompleted(sessionId, dir = null) {
+  const base = dir ?? path.join(os.homedir(), ".pi", "agent", "sessions");
+  const file = findSessionFile(sessionId, base);
+  if (!file) return false;
+  try {
+    const lines = readFileSync(file, "utf8")
+      .split(/\r?\n/)
+      .filter((l) => l.trim());
+    if (!lines.length) return false;
+    const last = JSON.parse(lines[lines.length - 1]);
+    return last?.type === "message" && last?.message?.role === "assistant" && last?.message?.stopReason === "stop";
+  } catch {
+    return false;
   }
 }
 
@@ -48,6 +100,7 @@ export function watchSessions({
   alive = pidAlive,
   check = null,
   statMtime = sessionJsonlMtime,
+  completed = sessionCompleted,
   stallMinutes = DEFAULT_STALL_MINUTES,
   maxRespawns = DEFAULT_MAX_RESPAWNS,
   mutate = true,
@@ -64,16 +117,21 @@ export function watchSessions({
       : checkLockOwner({ pid: s.pid, startedAtMs, script: "" });
     const base = { ticket: s.ticket, action: s.action ?? "wake-dev" };
     if (!r.alive) {
+      // MIANYANG-80:正常收尾的一次性会话清台账、不重派;只有非正常退出才走重派/升级
+      if (completed(sid)) {
+        if (mutate) delete sessions[sid];
+        continue;
+      }
       if ((s.respawns ?? 0) >= maxRespawns) {
-        // 限流:不自动重派,告警请人接手(只报一次)
+        // 限流:不自动重派,升级请人接手(只报一次) —— MIANYANG-68:Slack + 票面 comment + state.failed 三件
         if (!s.exhaustedAlerted) {
           set(s, "exhaustedAlerted", true);
           out.push({
             ...base,
-            action: "alert",
+            action: "session-escalate",
             substate: "session-exhausted",
             key: `session-exhausted:${sid}`,
-            detail: `会话 ${sid}(${s.ticket} ${s.stage})已重派 ${s.respawns} 次仍死,停止自动重派,请人工接手;最后 pid=${s.pid}`,
+            detail: `dev 会话 ${sid}(${s.ticket} ${s.stage})已重派 ${s.respawns} 次仍失败,停止自动重派,需人介入;最后 pid=${s.pid}`,
           });
         }
         continue;

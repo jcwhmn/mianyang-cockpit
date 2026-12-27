@@ -4,20 +4,21 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYamlSubset } from "./supervise.mjs";
-import { checkLockOwner, readLockInfo } from "./pidlock.mjs";
+import { checkLockOwner, pidAlive, readLockInfo } from "./pidlock.mjs";
 import { withStateLock } from "./filelock.mjs";
 import { judge, judgeDeclaredActions } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
-import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
+import { closeChainKey, isDone, loadState, notifyWakeKey, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks, unimplementedActions } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { DEFAULT_MAX_RESPAWNS, DEFAULT_STALL_MINUTES, watchSessions } from "./actions/session-watch.mjs";
-import { createTracker, expandHome } from "./adapters/tracker-yz.mjs";
+import { createTracker, expandHome, fetchNotifications } from "./adapters/tracker-yz.mjs";
 import { createVcs } from "./adapters/vcs-github.mjs";
 import { createRunner } from "./adapters/runner-qa.mjs";
 import { syncRecords } from "./record.mjs";
 import { createAgent } from "./adapters/agent-pi.mjs";
 import { createNotifier } from "./adapters/notify-slack.mjs";
+import { createToastNotifier } from "./adapters/notify-toast.mjs";
 import { consumeSignals } from "./signals.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,7 @@ export function createLiveAdapters(cfg) {
     runner: createRunner(cfg),
     agent: createAgent(cfg),
     notifier: createNotifier(cfg),
+    toast: createToastNotifier(cfg),
   };
 }
 
@@ -110,10 +112,23 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const verifyName = stages.verify ?? "QA";
 
   // MIANYANG-53:yz 挂/令牌失效不能把整轮打断(否则只剩 phase=error,没人知道是「采集瞎了」)
-  const all = (await tryCall(() => tracker.listTickets(), warnings, "tracker.listTickets")) ?? [];
-  // MIANYANG-34:看板口径 = onBoard ∨ active sprint 成员(与前端 YPJ-285 一致);只用来剔 backlog 的 To Do。
+  // MIANYANG-70:五个顶层采集互不依赖,并发跑(各自失败仍各自进 warnings)
+  const [allR, sprintsR, prsR, worktreesR, remoteBranchesR, qaR] = await Promise.allSettled([
+    (async () => tracker.listTickets())(),
+    (async () => tracker.listSprints())(),
+    (async () => vcs.listPrs())(),
+    (async () => vcs.listWorktrees())(),
+    (async () => vcs.listRemoteBranches())(),
+    (async () => runner.snapshot(now))(),
+  ]);
+  const settle = (r, label, fallback) => {
+    if (r.status === "fulfilled") return r.value ?? fallback;
+    warnings.push(`${label}: ${r.reason?.message ?? r.reason}`);
+    return fallback;
+  };
+  const all = settle(allR, "tracker.listTickets", []) ?? [];
   const activeSprints = new Set(
-    ((await tryCall(() => tracker.listSprints(), warnings, "tracker.listSprints")) ?? [])
+    (settle(sprintsR, "tracker.listSprints", []) ?? [])
       .filter((g) => String(g.status ?? g.state ?? "") === "active")
       .map((g) => g.groupId),
   );
@@ -123,13 +138,11 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   const wipCount = nonDone.filter((t) => t.status === wipName).length;
   const queueNonEmpty = nonDone.some((t) => t.status === verifyName);
 
-  const prs = (await tryCall(() => vcs.listPrs(), warnings, "vcs.listPrs")) ?? [];
-  const worktrees = (await tryCall(() => vcs.listWorktrees(), warnings, "vcs.listWorktrees")) ?? [];
-  const remoteBranches = (await tryCall(() => vcs.listRemoteBranches(), warnings, "vcs.listRemoteBranches")) ?? [];
+  const prs = settle(prsR, "vcs.listPrs", []) ?? [];
+  const worktrees = settle(worktreesR, "vcs.listWorktrees", []) ?? [];
+  const remoteBranches = settle(remoteBranchesR, "vcs.listRemoteBranches", []) ?? [];
   const remoteSet = new Set(remoteBranches.map((b) => b.branch));
-  const qa = (await tryCall(() => runner.snapshot(now), warnings, "runner.snapshot")) ?? {
-    lockAlive: false, lastActivityMs: 0, idleCount: 0, stale: false, latestByTicket: {},
-  };
+  const qa = settle(qaR, "runner.snapshot", { lockAlive: false, lastActivityMs: 0, idleCount: 0, stale: false, latestByTicket: {} });
 
   const targets = [];
   const seen = new Set();
@@ -153,7 +166,9 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
   }
 
   const tickets = [];
-  for (const item of targets) {
+  // MIANYANG-70:逐票 enrichment 并发化,限并发 4(每票内部仍串行:detail→comments→files);失败照进 warnings
+  const LIMIT = 4;
+  const enrich = async (item) => {
     const detail = (await tryCall(() => tracker.getItem(item.itemId), warnings, `tracker.getItem ${item.number}`)) ?? {};
     const merged = { ...item, ...detail };
     const gitRefs = merged.gitRefs ?? [];
@@ -195,6 +210,14 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     const pr = rawPr ? { ...rawPr, closeSteps: rawPr.closeSteps ?? closeSteps } : null;
     const worktreeResidual = worktreeResidualFor(worktrees, merged.number, branch ?? pr?.headRefName);
     const branchExists = Boolean(branch ? remoteSet.has(branch) : pr?.headRefName ? remoteSet.has(pr.headRefName) : false);
+    // MIANYANG-68:会话健康度 + 票级 activity —— judge 据此判 session-lost(只对 wip 票算)
+    const lastActivityMs = merged.status === wipName
+      ? ((await tryCall(() => tracker.listActivity(merged.itemId), warnings, `tracker.listActivity ${item.number}`)) ?? [])
+        .reduce((mx, a) => Math.max(mx, Date.parse(a?.createdAt ?? a?.at ?? a?.ts ?? "") || 0), 0)
+      : 0;
+    const sessionHealthy = Object.values(state?.sessions ?? {}).filter(
+      (s) => s?.ticket === merged.number && pidAlive(s.pid),
+    ).length;
     tickets.push({
       ...merged,
       branch,
@@ -205,8 +228,13 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       qa: qa.latestByTicket?.[merged.number] ?? null,
       worktreeResidual,
       branchExists,
+      lastActivityMs,
+      sessionHealthy,
       headSha: pr?.headSha ?? null,
     });
+  };
+  for (let i = 0; i < targets.length; i += LIMIT) {
+    await Promise.allSettled(targets.slice(i, i + LIMIT).map((t) => enrich(t)));
   }
 
   const sup = cfg.automation?.supervise ?? {};
@@ -222,12 +250,18 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     ? (await tryCall(() => fetchVersion(cfg.test.devApi, opts.fetchImpl ?? fetch), warnings, "mtEnv /api/version")) ?? null
     : null;
 
+  // MIANYANG-77:未读通知(best-effort,读不到置 null 不阻断)—— judge 拿它产 notify-wake finding
+  const notifications = cfg.tracker?.server
+    ? (await tryCall(() => fetchNotifications(cfg.tracker, opts.fetchImpl ?? fetch), warnings, "notifications")) ?? null
+    : null;
+
   return {
     project: cfg.project,
     now: new Date(now).toISOString(),
     stages,
     limits: cfg.limits ?? {},
     mtEnv,
+    notifications,
     wipLimit: cfg.agent?.maxSessions ?? null,
     wipCount,
     boardCount: boardNonDone.length,
@@ -318,13 +352,16 @@ export function capWakeFindings(list, max = 2) {
   let n = 0;
   const kept = [];
   const dropped = [];
+  // MIANYANG-68:同一票只允许一条 wake-dev —— signals.next / respawn / session-lost 三源重叠时先到者赢,防 dev-<票> 双开
+  const wokeTickets = new Set();
   for (const f of list) {
     if (f.action === "wake-dev") {
-      if (n >= limit) {
+      if (n >= limit || wokeTickets.has(f.ticket)) {
         dropped.push(f);
         continue;
       }
       n++;
+      wokeTickets.add(f.ticket);
     }
     kept.push(f);
   }
@@ -405,6 +442,21 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
   // MIANYANG-53(S11):活动信号 + streak + 失败告警标记(就地更新 st,末尾统一落盘)
   const snapshotNow = { ...snapshot, alerts: trackActivity(st, snapshot, now) };
+  // MIANYANG-77:首启基线(原 wake-watcher 防洪水)—— 存量未读全标 done 不唤醒,只对基线后的新通知产 finding
+  // 基线标记与「当期有没有未读」无关:否则部署后第一条真通知会被当成存量吞掉
+  if (!st.flags?.notifyBaseline) {
+    st.flags ??= {};
+    st.flags.notifyBaseline = true;
+    st.actions ??= {};
+    let n = 0;
+    for (const x of snapshotNow.notifications ?? []) {
+      if (x.read || x.notificationId == null) continue;
+      st.actions[notifyWakeKey(x.notificationId)] ??= { state: "done", note: "baseline", at: now };
+      n++;
+    }
+    snapshotNow.notifications = [];
+    log(`[notify] 首启基线:${n} 条存量未读标记 done,不唤醒`);
+  }
   // MIANYANG-41:收尾链完成度巡检 —— Done+MERGED 票缺步时 judge 补发 close-chain finding(不依赖 branch/worktree 残留)
   const doneName = snapshot.stages?.done ?? "Done";
   snapshotNow.closeStepsDone = {};
@@ -444,7 +496,15 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
     maxRespawns: cfg.agent?.maxRespawns ?? DEFAULT_MAX_RESPAWNS,
     mutate: !opts.dryRun,
   });
-  const woke = capWakeFindings([...findings, ...wakeFindings, ...watchFindings], cfg.agent?.maxSessions ?? 2);
+  const woke = capWakeFindings(
+    [
+      // MIANYANG-65:信号驱动的 next 优先 —— 同票有 signal wake 时丢弃 judge 自动 spec-draft,防双起会话
+      ...findings.filter((f) => !(f.action === "wake-dev" && wakeFindings.some((w) => w.fromNext && w.ticket === f.ticket))),
+      ...wakeFindings,
+      ...watchFindings,
+    ],
+    cfg.agent?.maxSessions ?? 2,
+  );
   if (woke.dropped.length) {
     log(`[wake] 本轮并发上限 maxSessions=${cfg.agent?.maxSessions ?? 2},暂缓 ${woke.dropped.length} 条(下轮再起):${woke.dropped.map((f) => f.ticket).join(",")}`);
   }

@@ -1,5 +1,5 @@
 // MIANYANG-27(spec flow-engine-S7-dev-session.md):wake-dev —— 一次性 pi 会话(--session-id dev-<票>,cwd=worktree)。
-import { isDone, specKey, wakeDevKey } from "../state.mjs";
+import { wakeDevKey } from "../state.mjs";
 import { runStep } from "./step.mjs";
 import { recordSession } from "./session-watch.mjs";
 
@@ -39,8 +39,7 @@ function roundFromKey(key) {
   return m ? Number(m[1]) : null;
 }
 
-/** 按 ticket.branch / 路径后缀匹配真实 worktree;找不到返回 null(不猜路径)。 */
-export async function resolveTicketWorktree(ctx, ticket) {
+/** 按 ticket.branch / 路径后缀匹配真实 worktree;找不到返回 null(不猜路径)。 */export async function resolveTicketWorktree(ctx, ticket) {
   const vcs = ctx?.adapters?.vcs;
   if (!vcs?.listWorktrees) return null;
   let worktrees = [];
@@ -61,6 +60,34 @@ export async function resolveTicketWorktree(ctx, ticket) {
   return hit?.path ?? null;
 }
 
+/** MIANYANG-68(G4):主 checkout 守卫 —— 分支不在 main 就拒绝拉会话/建分支(不自动切,避免与人打架)。 */
+export async function assertMainCheckout(ctx) {
+  const vcs = ctx?.adapters?.vcs;
+  const main = ctx?.cfg?.vcs?.mainBranch ?? "main";
+  if (!vcs?.currentBranch) return { ok: true, branch: null };
+  let branch = null;
+  try {
+    branch = await vcs.currentBranch();
+  } catch (e) {
+    ctx.log?.(`[warn] 读主 checkout 分支失败(放行):${e.message ?? e}`);
+    return { ok: true, branch: null };
+  }
+  if (!branch || branch === main || branch === "HEAD") return { ok: true, branch };
+  return { ok: false, branch, main };
+}
+
+/** 守卫拒绝时不能默不作声 —— Slack alert 一路(dry-run 不发,dry-run 零外呼;发不出去只记日志)。 */
+async function alertOffMain(ctx, guard, ticket) {
+  const text = `[guard] ${ticket ?? "?"} 拒绝:主 checkout 在 ${guard.branch},不在 ${guard.main}。不自动切分支,人工处理后再派。`;
+  ctx.log?.(text);
+  if (ctx.dryRun) return;
+  try {
+    await ctx.adapters?.notifier?.send?.({ ticket: ticket ?? null, category: "alert", text, state: ctx.state });
+  } catch (e) {
+    ctx.log?.(`[warn] 守卫告警发送失败:${e.message ?? e}`);
+  }
+}
+
 export async function wakeDev(ctx) {
   const finding = ctx.finding ?? {};
   const ticket = (ctx.snapshot?.tickets ?? []).find((t) => t.number === finding.ticket);
@@ -79,6 +106,12 @@ export async function wakeDev(ctx) {
   }
   const agent = ctx.adapters?.agent;
   if (!agent?.spawnSession) throw new Error("wake-dev: 缺 agent 适配器");
+  // MIANYANG-68:主 checkout 不在 main → 不拉会话(并行串线实锤:A118)
+  const guard = await assertMainCheckout(ctx);
+  if (!guard.ok) {
+    await alertOffMain(ctx, guard, ticket.number);
+    return { status: "skipped", reason: "main-checkout-off-main" };
+  }
   const prefix = ctx.cfg?.agent?.devSessionPrefix ?? "dev-";
   const sessionId = `${prefix}${ticket.number}`;
   const prompt =
@@ -143,19 +176,7 @@ export async function wakeDev(ctx) {
   return res;
 }
 
-function specInfo(ticket, state) {
-  if (ticket.spec) return ticket.spec;
-  const files = ticket.branchFiles ?? [];
-  const round = Number(state?.signals?.[ticket.number]?.specRound ?? 1);
-  return {
-    round,
-    approved: state ? isDone(state, specKey(ticket.number, round)) : false,
-    hasSpecCommit: files.some((f) => String(f).startsWith("docs/spec/")),
-    hasImplCommit: files.some((f) => !/^docs\//.test(String(f)) && !/^\.scratch\//.test(String(f))),
-  };
-}
-
-/** 把 S6 的 state.signals[ticket].next 与「In Progress 缺 spec 且 worktree 已备」转成 wake-dev findings。 */
+/** 把 S6 的 state.signals[ticket].next 转成 wake-dev findings(MIANYANG-65:spec-draft 自动探测已收敛到 judge)。 */
 export function planWakeFindings({ snapshot, state } = {}) {
   const out = [];
   const seen = new Set();
@@ -187,28 +208,6 @@ export function planWakeFindings({ snapshot, state } = {}) {
       feedback: next.feedback ?? "",
       signalId: next.signalId ?? null,
       fromNext: true,
-    });
-  }
-  const wipName = snapshot?.stages?.wip ?? "In Progress";
-  for (const t of snapshot?.tickets ?? []) {
-    if (t.status !== wipName) continue;
-    if (nextTickets.has(t.number)) continue;
-    const spec = specInfo(t, state);
-    if (spec.hasSpecCommit || spec.hasImplCommit || spec.approved) continue;
-    if (!t.branch || !t.worktreeResidual) continue;
-    const round = Number(spec.round ?? 1);
-    add({
-      scope: "ticket",
-      ticket: t.number,
-      substate: "spec-draft",
-      priority: "P1",
-      owner: "developer",
-      action: "wake-dev",
-      key: wakeDevKey(t.number, "spec-draft", round),
-      detail: `In Progress 缺 spec,起草 v${round}`,
-      stage: "spec-draft",
-      round,
-      feedback: "",
     });
   }
   return out;

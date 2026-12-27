@@ -22,6 +22,7 @@ export function loadSuperviseState(file) {
   const empty = { restartTimes: [], spawnPid: 0, spawnedAt: 0, stallAlerted: false, limitAlerted: false, stallAlertedAt: 0, limitAlertedAt: 0, adoptedAt: 0 };
   try {
     const j = JSON.parse(readFileSync(file, "utf8"));
+    const laneStalls = normalizeLaneStalls(j.laneStalls);
     return {
       restartTimes: Array.isArray(j.restartTimes) ? j.restartTimes.filter((t) => Number.isFinite(t)) : [],
       spawnPid: Number.isInteger(Number(j.spawnPid)) && Number(j.spawnPid) > 0 ? Number(j.spawnPid) : 0,
@@ -31,10 +32,21 @@ export function loadSuperviseState(file) {
       stallAlertedAt: Number(j.stallAlertedAt) || 0,
       limitAlertedAt: Number(j.limitAlertedAt) || 0,
       adoptedAt: Number.isFinite(Number(j.adoptedAt)) ? Number(j.adoptedAt) : 0,
+      ...(Object.keys(laneStalls).length ? { laneStalls } : {}),
     };
   } catch {
     return empty;
   }
+}
+
+function normalizeLaneStalls(v) {
+  const out = {};
+  if (v && typeof v === "object") {
+    for (const [name, s] of Object.entries(v)) {
+      if (s && typeof s === "object") out[name] = { stallAlerted: Boolean(s.stallAlerted), stallAlertedAt: Number(s.stallAlertedAt) || 0 };
+    }
+  }
+  return out;
 }
 
 export function saveSuperviseState(file, state, { dryRun = false } = {}) {
@@ -51,6 +63,7 @@ export function saveSuperviseState(file, state, { dryRun = false } = {}) {
       stallAlertedAt: state.stallAlertedAt || 0,
       limitAlertedAt: state.limitAlertedAt || 0,
       adoptedAt: state.adoptedAt || 0,
+      ...(Object.keys(normalizeLaneStalls(state.laneStalls)).length ? { laneStalls: normalizeLaneStalls(state.laneStalls) } : {}),
       updatedAt: new Date().toISOString(),
     };
     writeFileSync(tmp, JSON.stringify(data));
@@ -229,10 +242,24 @@ export function loadConfig(opts = {}) {
   const isBoss = name === "boss";
   const script = opts.cmd ? path.resolve(opts.cmd) : isBoss ? boss.script : auto.qaScript;
   const cwd = opts.cwd ? path.resolve(opts.cwd) : isBoss ? boss.cwd : auto.qaCwd;
+  // MIANYANG-74:子进程参数(如 qa-runner 的 --mt 开 MT lane)。--args 逗号分隔优先级最高
+  const scriptArgs = opts.args
+    ? String(opts.args).split(",").map((a) => a.trim()).filter(Boolean)
+    : (isBoss ? boss.args : auto.qaArgs) ?? [];
   if (!script) throw new Error("缺少被守护脚本路径(automation.qaScript / automation.boss.script 或 --cmd)");
   if (!cwd) throw new Error("缺少工作目录(automation.qaCwd / automation.boss.cwd 或 --cwd)");
   const runsDir = auto.runsDir ? path.resolve(auto.runsDir) : "";
   const queueUrl = isBoss ? null : opts.queueUrl !== undefined ? opts.queueUrl : probe.url;
+  // MIANYANG-79:supervise 按 lane 盯多把执行锁 + 多个心跳(仅非 boss;缺项跳过)
+  const lanes = isBoss || !sup.lanes || typeof sup.lanes !== "object"
+    ? []
+    : Object.entries(sup.lanes)
+        .map(([laneName, l]) => ({
+          name: laneName,
+          lockFile: l?.lockFile ? expandHome(String(l.lockFile)) : "",
+          heartbeatFile: l?.heartbeatFile ? expandHome(String(l.heartbeatFile)) : "",
+        }))
+        .filter((l) => l.lockFile && l.heartbeatFile);
   const logFile =
     opts.logFile
       ? path.resolve(opts.logFile)
@@ -241,6 +268,7 @@ export function loadConfig(opts = {}) {
     name,
     notify,
     script,
+    scriptArgs,
     cwd,
     lockFile: opts.lockFile
       ? path.resolve(opts.lockFile)
@@ -277,6 +305,7 @@ export function loadConfig(opts = {}) {
           status: opts.queueStatus !== undefined ? opts.queueStatus : probe.status,
         }
       : null,
+    lanes,
     once: Boolean(opts.once),
     dryRun: Boolean(opts.dryRun),
   };
@@ -410,7 +439,7 @@ function spawnChild(cfg) {
   mkdirSync(path.dirname(target), { recursive: true });
   const fd = openSync(target, "a");
   try {
-    const child = spawn(process.execPath, [cfg.script], {
+    const child = spawn(process.execPath, [cfg.script, ...(cfg.scriptArgs ?? [])], {
       cwd: cfg.cwd,
       detached: true,
       stdio: ["ignore", fd, fd],
@@ -538,6 +567,41 @@ export async function tick(cfg, state, log, deps = {}) {
   } else if (state.stallAlerted) {
     state.stallAlerted = false;
     log("heartbeat recovered");
+  }
+  // MIANYANG-79:分 lane 盯执行锁 + 心跳(进程级判活/重启口径不变)
+  const laneStalls = (state.laneStalls ??= {});
+  for (const lane of cfg.lanes ?? []) {
+    const lock = readLockInfo(lane.lockFile);
+    if (lock.pid) {
+      const lc = checkLockOwner(lock, { expectedScript: cfg.script, query, alive });
+      if (!lc.alive && lc.reason !== "probe-error") {
+        log(`stale lane lock:${lane.name} pid=${lock.pid} reason=${lc.reason}${lc.detail ? `/${lc.detail}` : ""}`);
+        if (!cfg.dryRun && !cfg.once) {
+          try {
+            unlinkSync(lane.lockFile);
+          } catch {
+            /* 已被清理/不可删:下一轮再看 */
+          }
+        }
+      }
+    }
+    const lmtime = fileMtime(lane.heartbeatFile);
+    const laneLast = Math.max(lmtime, state.spawnedAt || 0, state.adoptedAt || 0, state.startedAt || 0);
+    const laneStale = isStale(laneLast, now, staleMs);
+    const ls = (laneStalls[lane.name] ??= { stallAlerted: false, stallAlertedAt: 0 });
+    if (laneStale) {
+      if (shouldReAlert(ls, "stallAlerted", now)) {
+        ls.stallAlerted = true;
+        ls.stallAlertedAt = now;
+        const ageMin = laneLast ? ((now - laneLast) / 60_000).toFixed(1) : "?";
+        await alert(cfg, log, `lane ${lane.name} 停滞`, [
+          `lane=${lane.name} 心跳 ${ageMin} 分钟无新增(阈值 ${cfg.staleMinutes});锁 pid=${lock.pid || 0}(${lock.pid && alive(lock.pid) ? "活" : "无/死"})`,
+        ]);
+      }
+    } else if (ls.stallAlerted) {
+      ls.stallAlerted = false;
+      log(`lane ${lane.name} heartbeat recovered`);
+    }
   }
 }
 

@@ -13,8 +13,9 @@ vcs:
   mainBranch: main
   headPrefix: "feat/"                  # 用于从分支名反推票号
 automation:
-  qaScript: D:/code/yangzhou/script/qa-runner/main.mjs
+  qaScript: D:/code/mianyang/flow-engine/qa-runner/main.mjs
   qaCwd: D:/code/yangzhou-qa
+  qaArgs: ["--mt"]                    # MIANYANG-74:开 MT lane(Manual Test 列,8081/yangzhou-mt);没此项只有 QA 列
   runsDir: D:/code/yangzhou-qa/.qa-runs
   serialPort: 8082
   stateFile: D:/data/mianyang/flow/yangzhou/state.json
@@ -30,6 +31,14 @@ automation:
       url: http://localhost:8080/api/projects/YPJ/items
       tokenFile: ~/.yangzhou/sessions/localhost-8080.json
       status: QA
+    # MIANYANG-79:分 lane 执行锁 + 心跳(worker 每 lane 写自己 runsDir/heartbeat.log)
+    lanes:
+      qa:
+        lockFile: D:/code/yangzhou-qa/.qa-runs/qa-runner.lock
+        heartbeatFile: D:/code/yangzhou-qa/.qa-runs/heartbeat.log
+      mt:
+        lockFile: D:/code/yangzhou-mt/.mt/runtime.lock
+        heartbeatFile: D:/code/yangzhou-mt/.mt/heartbeat.log
   # MIANYANG-37:boss 常驻(main.mjs 长循环)自愈;心跳 = cycle.jsonl mtime,lock 由 main.mjs 写
   boss:
     script: D:/code/mianyang/flow-engine/main.mjs
@@ -44,7 +53,7 @@ test:
   devApi: http://localhost:8081
   prodWeb: http://localhost:3000
   prodApi: http://localhost:8080
-  infraScript: D:/code/yangzhou/script/app-infra.ps1
+  infraScript: D:/code/mianyang/flow-engine/script/app-infra.ps1
 agent:
   bin: pi
   launcher: C:/Users/Administrator/.pi/agent/bin/pi-launcher.js   # Windows pi 是 .cmd shim,走 js 入口免 cmd 解析
@@ -62,15 +71,18 @@ notify:
   inbound:                              # MIANYANG-58:入站呼叫
     channel: C0CV5FYCL1M                # 轮询此频道的 @bot 消息(与 actions 同频)
     whitelist: ["U024Y79MR0U"]           # actions 频道唯一人类发言者(老大,消息 @ 自己实测);users.list 缺 scope 拉不了全表
+  toast:                                # MIANYANG-16:本机 Windows toast(手测呼叫),与 Slack 并发
+    enabled: true                       # false = 只发 Slack
 policy:
   # 档位见 §7.3;缺省全 ask,只有显式列出的才 auto
   # 只列有实现的动作(MIANYANG-49):无 ACTION_MAP 实现的不要写进来 —— 否则卡片是假按钮
-  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean, alert, mt-prep-request, mt-exec, mt-reback, restart-qa, qa-run]   # MIANYANG-44:手测链全 auto(无人值守过夜验收);MIANYANG-66:QA 自愈两动作进 auto;要回人工一档,把 mt-prep-request/mt-exec/mt-reback 移回 ask
+  auto: [close-chain, create-pr, worktree-clean, wake-dev, mt-clean, alert, mt-prep-request, mt-exec, mt-reback, restart-qa, qa-run, mt-notice, dispatch, proposal, digest, nudge, merge-reminder, session-escalate, notify-wake]   # MIANYANG-44:手测链全 auto(无人值守过夜验收);MIANYANG-76:mt-exec 虽在 auto,但 judge 侧只对 mode=3.1(票面无 mt:human)派发,3.2 票转 mt-notice 等人测;MIANYANG-66:QA 自愈两动作进 auto;MIANYANG-16:mt-notice = 纯通知;MIANYANG-65:dispatch 进 auto(judge 只给看板序冠军发 finding,每轮最多 1 张);要回人工一档,把 mt-prep-request/mt-exec/mt-reback 移回 ask;MIANYANG-67:四个纯通知动作(只发卡不改状态);MIANYANG-68:session-escalate = 重派用尽升级(纯告警+票面)
   ask: [fallback-done, spec-card, cross-line-status]   # cross-line-status:MIANYANG-46 Done 回灌复核
   never: [merge-pr, close-wontfix, delete-data, edit-workflow-doc, start-sprint]
 limits:
   askTimeoutHours: 4                   # 卡片超时提醒一次,永不自动执行
   askEscalateHours: 4                  # MIANYANG-53:提醒后再 N 小时仍无回执 → 升级一条(带阻塞时长)
+  sessionLostMinutes: 60               # MIANYANG-68:In Progress 无活会话 + 超此分钟数无 activity → 判会话丢失并重派 dev
   idleAlertHours: 6                    # MIANYANG-53:全局无状态迁移/新 commit/执行动作超此值 → 告警
   zeroTicketRounds: 3                  # MIANYANG-53:连续 N 轮 0 票 → 告警
   ciHangMinutes: 30

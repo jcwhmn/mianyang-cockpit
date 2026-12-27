@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { acquireStateLock, releaseStateLock, withStateLock } from "./filelock.mjs";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "filelock-"));
@@ -29,7 +29,7 @@ test("互斥:别人活着持锁时,等待超时抛错", () => {
   const holder = path.join(dir, "holder.mjs");
   writeFileSync(
     holder,
-    `import { acquireStateLock } from ${JSON.stringify(pathToFileURL(path.resolve("filelock.mjs")).href)};
+    `import { acquireStateLock } from ${JSON.stringify(pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "filelock.mjs")).href)};
 import { writeFileSync } from "node:fs";
 acquireStateLock(${JSON.stringify(lockFile)});
 writeFileSync(${JSON.stringify(marker)}, "1");

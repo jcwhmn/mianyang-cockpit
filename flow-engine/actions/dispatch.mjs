@@ -3,6 +3,7 @@
 import { runStep } from "./step.mjs";
 import { dispatchKey } from "../state.mjs";
 import { resolveTicketWorktree } from "./wake-dev.mjs";
+import { assertMainCheckout } from "./wake-dev.mjs";
 
 const toInt = (s) => {
   const m = /(\d+)\s*$/.exec(String(s ?? ""));
@@ -81,6 +82,20 @@ export async function dispatchTicket(ctx, { ticket, assign = null, base = null }
   const wtPath = worktreePathFor(cfg, ticket.number);
   if (!wtPath) throw new Error("dispatch: 缺 agent.worktreeRoot");
   const baseBranch = base ?? cfg.vcs?.mainBranch ?? "main";
+  // MIANYANG-68:主 checkout 不在 main → 不建分支/不挪 worktree,也不 automat 切(避免与人打架)
+  const guard = await assertMainCheckout(ctx);
+  if (!guard.ok) {
+    const text = `[guard] dispatch ${ticket.number} 拒绝:主 checkout 在 ${guard.branch},不在 ${guard.main}。`;
+    ctx.log?.(text);
+    if (!ctx.dryRun) {
+      try {
+        await ctx.adapters?.notifier?.send?.({ ticket: ticket.number, category: "alert", text, state: ctx.state });
+      } catch (e) {
+        ctx.log?.(`[warn] 守卫告警发送失败:${e.message ?? e}`);
+      }
+    }
+    return { status: "skipped", reason: "main-checkout-off-main" };
+  }
   const key = dispatchKey(ticket.number);
   return runStep(ctx, {
     key,
