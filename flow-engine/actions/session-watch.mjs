@@ -103,6 +103,7 @@ export function watchSessions({
   completed = sessionCompleted,
   stallMinutes = DEFAULT_STALL_MINUTES,
   maxRespawns = DEFAULT_MAX_RESPAWNS,
+  delivered = null,
   mutate = true,
 }) {
   const out = [];
@@ -117,8 +118,17 @@ export function watchSessions({
       : checkLockOwner({ pid: s.pid, startedAtMs, script: "" });
     const base = { ticket: s.ticket, action: s.action ?? "wake-dev" };
     if (!r.alive) {
+      // MIANYANG-88:唤醒会话不进重派 —— 它只是通知补发(下轮通知还在就再唤),而旧码重派时 notify-wake
+      // 拿 key.slice(0,8) 当会话名,respawn: 被截成同一个 wake-respawn: → 自激(gen 冲到 19)
+      if (s.stage === "notify-wake") {
+        if (mutate) delete sessions[sid];
+        continue;
+      }
       // MIANYANG-80:正常收尾的一次性会话清台账、不重派;只有非正常退出才走重派/升级
-      if (completed(sid)) {
+      // MIANYANG-88:但「自行停手 ≠ 干完了」—— ended 且 delivered() 明确说没交付 → 按死亡走重派(YPJ-660 实锤)
+      const ended = completed(sid);
+      const undelivered = ended && delivered ? delivered(s) === false : false;
+      if (ended && !undelivered) {
         if (mutate) delete sessions[sid];
         continue;
       }
@@ -145,7 +155,9 @@ export function watchSessions({
           stage: s.stage,
           key: `respawn:${sid}:gen${s.gen ?? 0}`,
           redeploy: true,
-          detail: `会话 ${sid} 已死亡(pid=${s.pid});盘上已有未提交实现,接着做别重写`,
+          detail: undelivered
+            ? `会话 ${sid} 自行退出但 ${s.ticket} 未交付(票仍在进行中且盘上实现未进 commit);接着做别重写`
+            : `会话 ${sid} 已死亡(pid=${s.pid});盘上已有未提交实现,接着做别重写`,
         });
       }
       continue;

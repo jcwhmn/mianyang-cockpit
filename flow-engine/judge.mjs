@@ -356,11 +356,13 @@ export function judgeTicket(ticket, ctx = {}) {
     const idleMin = lastActivityMs > 0 ? (ctx.now - lastActivityMs) / 60_000 : Number.POSITIVE_INFINITY;
     const hasWork = spec.hasSpecCommit || spec.hasImplCommit;
     // sessionHealthy 必须由快照显式给出(undefined = 尚未采集,不猜「丢了」)
+    // MIANYANG-88:阶段判据不能只看 commit —— 撑挑子时实现全在未提交状态(YPJ-660 实锤:15 个改动没了 commit),否则重派出去的是 spec-draft(只写 spec),白跑
+    const dirty = Number(ticket.uncommitted) > 0;
     if (hasWork && ticket.sessionHealthy === 0 && idleMin >= lostMinutes) {
       out.push(finding({
         ticket: num, substate: "session-lost", priority: "P1", owner: "developer", action: "wake-dev",
-        key: `session-lost:${num}:${hourBucket(ctx.now)}`, stage: spec.hasImplCommit ? "impl" : "spec-draft",
-        detail: `In Progress 无活会话且 ${Number.isFinite(idleMin) ? `${Math.floor(idleMin)} 分钟` : "从未"}无 activity:重派 dev 接着做`,
+        key: `session-lost:${num}:${hourBucket(ctx.now)}`, stage: spec.hasImplCommit || dirty ? "impl" : "spec-draft",
+        detail: `In Progress 无活会话且 ${Number.isFinite(idleMin) ? `${Math.floor(idleMin)} 分钟` : "从未"}无 activity${dirty ? `(盘上 ${ticket.uncommitted} 个未提交改动)` : ""}:重派 dev 接着做`,
       }));
     }
     return out;

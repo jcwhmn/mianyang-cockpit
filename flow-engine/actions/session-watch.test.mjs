@@ -106,6 +106,40 @@ test("MIANYANG-80:正常完成的死会话清台账不重派;未完成照旧重�
   assert.equal(st.sessions["dev-ABORT"].pendingRespawn, true);
 });
 
+test("MIANYANG-88:自行停手但票未交付 → 按死亡重派(不静默清账);判不出/已交付 → 旧行为清账;唤醒会话死了一律不重派", () => {
+  const st = emptyState();
+  recordSession(st, { sessionId: "dev-QUIT", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  const f = watchSessions({
+    state: st, now: 1000, check: liveCheck, stallMinutes: 0,
+    completed: () => true, delivered: () => false,
+  });
+  assert.equal(f.length, 1, "停手但未交付必须重派");
+  assert.equal(f[0].key, "respawn:dev-QUIT:gen0");
+  assert.match(f[0].detail, /未交付/);
+  assert.ok(st.sessions["dev-QUIT"], "台账不许清键");
+
+  recordSession(st, { sessionId: "dev-DELIVERED", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  const ok = watchSessions({
+    state: st, now: 1000, check: liveCheck, stallMinutes: 0,
+    completed: () => true, delivered: () => true,
+  });
+  assert.equal(ok.length, 0, "交付了不重派");
+  assert.equal(st.sessions["dev-DELIVERED"], undefined, "交付后清台账");
+
+  // 判不出(null)→ 保持旧行为(清账不重派)
+  recordSession(st, { sessionId: "dev-UNKNOWN", pid: DEAD.pid, ticket: "T", stage: "impl", action: "wake-dev" });
+  assert.equal(watchSessions({
+    state: st, now: 1000, check: liveCheck, stallMinutes: 0,
+    completed: () => true, delivered: () => null,
+  }).length, 0);
+
+  // 唤醒会话死了/完了:清账不重派(否则 respawn: 键被 notify-wake 截成同一个 wake-respawn: → 自激)
+  recordSession(st, { sessionId: "wake-abc", pid: DEAD.pid, ticket: null, stage: "notify-wake", action: "notify-wake" });
+  const w = watchSessions({ state: st, now: 1000, check: liveCheck, stallMinutes: 0, completed: () => false });
+  assert.equal(w.filter((x) => String(x.key).includes("wake-abc")).length, 0, "唤醒会话不进重派");
+  assert.equal(st.sessions["wake-abc"], undefined);
+});
+
 test("MIANYANG-80:sessionCompleted 判嵌套 cwd 目录 JSONL 末条 stop;/toolUse/缺文件/空文件均 false", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "session-complete-"));
   try {

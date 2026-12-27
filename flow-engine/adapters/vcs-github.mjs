@@ -146,6 +146,17 @@ export function createVcs(cfg, deps = {}) {
       if (runId === null || runId === undefined || runId === "") throw new Error("rerunCi: 缺 runId");
       return exec("gh", ["run", "rerun", String(runId), "--repo", repo]);
     },
+    /** MIANYANG-88:worktree 里未提交改动数 —— 「分支无实现 commit」不等于「没在写」,判会话阶段要用。 */
+    async dirtyCount(wtPath) {
+      if (!wtPath) return null;
+      try {
+        const r = await exec("git", ["-C", wtPath, "status", "--porcelain"]);
+        return String(r.stdout ?? "").split(/\r?\n/).filter((l) => l.trim()).length;
+      } catch {
+        return null; // 读不到不猜(路径不存在/worktree 已删)
+      }
+    },
+
     /** MIANYANG-33:建 worktree(不猜路径,path 由调用方给定)。 */
     async worktreeAdd({ path: wtPath, branch } = {}) {
       if (!repoRoot) throw new Error("worktreeAdd: 缺 vcs.repoRoot");

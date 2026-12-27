@@ -89,6 +89,16 @@ function worktreeResidualFor(worktrees, number, branch) {
   });
 }
 
+/** MIANYANG-88:票的 worktree 路径(同 worktreeResidualFor 匹配规则);没建过返回 null。 */
+function worktreePathOf(worktrees, number, branch) {
+  const suffix = String(number ?? "").split("-").pop();
+  const hit = worktrees.find((w) => {
+    if (w.branch && branch && w.branch === branch) return true;
+    return suffix ? String(w.path ?? "").endsWith(`-${suffix}`) : false;
+  });
+  return hit?.path ?? null;
+}
+
 /** MIANYANG-64:在配置文本里找 policy 段内某 action 所在行号,报错用;找不到返回 null。 */
 export function policyLineOf(configPath, action) {
   try {
@@ -210,6 +220,11 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       : null;
     const pr = rawPr ? { ...rawPr, closeSteps: rawPr.closeSteps ?? closeSteps } : null;
     const worktreeResidual = worktreeResidualFor(worktrees, merged.number, branch ?? pr?.headRefName);
+    // MIANYANG-88:未提交改动数 —— 会话「自行停手」时分支上没有实现 commit,但盘上已有实现(YPJ-660 实锤)
+    const wtPath = worktreePathOf(worktrees, merged.number, branch ?? pr?.headRefName);
+    const uncommitted = merged.status === wipName && wtPath && vcs.dirtyCount
+        ? (await tryCall(() => vcs.dirtyCount(wtPath), warnings, `vcs.dirtyCount ${item.number}`))
+        : null;
     const branchExists = Boolean(branch ? remoteSet.has(branch) : pr?.headRefName ? remoteSet.has(pr.headRefName) : false);
     // MIANYANG-68:会话健康度 + 票级 activity —— judge 据此判 session-lost(只对 wip 票算)
     const lastActivityMs = merged.status === wipName
@@ -228,6 +243,7 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
       pr,
       qa: qa.latestByTicket?.[merged.number] ?? null,
       worktreeResidual,
+      uncommitted,
       branchExists,
       lastActivityMs,
       sessionHealthy,
@@ -355,15 +371,16 @@ export function capWakeFindings(list, max = 2) {
   const kept = [];
   const dropped = [];
   // MIANYANG-68:同一票只允许一条 wake-dev —— signals.next / respawn / session-lost 三源重叠时先到者赢,防 dev-<票> 双开
+  // MIANYANG-88:notify-wake 同受并发上限约束(旧码只限 wake-dev,一轮可起 N 个唤醒会话 = 写手打架的源头)
   const wokeTickets = new Set();
   for (const f of list) {
-    if (f.action === "wake-dev") {
-      if (n >= limit || wokeTickets.has(f.ticket)) {
+    if (f.action === "wake-dev" || f.action === "notify-wake") {
+      if (n >= limit || (f.action === "wake-dev" && wokeTickets.has(f.ticket))) {
         dropped.push(f);
         continue;
       }
       n++;
-      wokeTickets.add(f.ticket);
+      if (f.action === "wake-dev") wokeTickets.add(f.ticket);
     }
     kept.push(f);
   }
@@ -491,11 +508,21 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   const signals = await safeStep(log, roundWarnings, "consumeSignals", () => consumeSignals(ctx), { consumed: [], planned: [] });
   const wakeFindings = planWakeFindings({ snapshot, state: st });
   // MIANYANG-42(S7 §2.6):会话存活看护,dry-run 纯计算不改 state
+  // MIANYANG-88:「正常收尾」不等于「干完了」—— 票还在 In Progress 且盘上实现未进 commit = 撑挑子,按死亡重派(YPJ-660 实锤)
+  const stageNames = cfg.stages ?? {};
+  const delivered = (s) => {
+    const t = (snapshot?.tickets ?? []).find((x) => x.number === s?.ticket);
+    if (!t) return null; // 票不在快照(backlog/已隐)→ 不判,保持旧行为
+    if (t.status !== (stageNames.wip ?? "In Progress")) return true; // 离开 In Progress = 已交付
+    if ((s.stage === "impl" || s.stage === "rework") && !t.spec?.hasImplCommit && Number(t.uncommitted) > 0) return false;
+    return null;
+  };
   const watchFindings = watchSessions({
     state: st,
     now,
     stallMinutes: cfg.agent?.stallMinutes ?? DEFAULT_STALL_MINUTES,
     maxRespawns: cfg.agent?.maxRespawns ?? DEFAULT_MAX_RESPAWNS,
+    delivered,
     mutate: !opts.dryRun,
   });
   const woke = capWakeFindings(
