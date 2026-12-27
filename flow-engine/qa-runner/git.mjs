@@ -20,8 +20,20 @@ export async function checkoutDetached(cwd, branch) {
   return { ok: r.code === 0, detail: tail(r.stderr || r.stdout) };
 }
 
+/** MIANYANG-74:直接 detach 到 ref(不补 origin/ 前缀)—— MT prep 按交接 sha pin 快照,不许 checkout 分支。 */
+export async function checkoutRefDetached(cwd, ref) {
+  const r = await git(cwd, ["switch", "--detach", "-f", ref]);
+  return { ok: r.code === 0, detail: tail(r.stderr || r.stdout) };
+}
+
 export async function headSha(cwd) {
   const r = await git(cwd, ["rev-parse", "--short", "HEAD"]);
+  return r.code === 0 ? r.stdout.trim() : "";
+}
+
+/** MIANYANG-74:40 位完整 sha —— 与交接契约 sha 对齐比较(短 sha 不可比)。 */
+export async function headFullSha(cwd) {
+  const r = await git(cwd, ["rev-parse", "HEAD"]);
   return r.code === 0 ? r.stdout.trim() : "";
 }
 
