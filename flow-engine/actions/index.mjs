@@ -115,8 +115,7 @@ export function revertForFinding(finding, cfg = {}) {
   }
 }
 
-export function registerAsk(state, finding, { tier, revert = "", now = Date.now(), timeoutHours = 4 } = {}) {
-  state.asks ??= {};
+export function registerAsk(state, finding, { tier, revert = "", now = Date.now(), timeoutHours = 4 } = {}) {  state.asks ??= {};
   const key = askKeyOf(finding);
   if (state.asks[key]) return { ask: state.asks[key], created: false };
   const finalTier = resolveAskTier(tier, revert);
@@ -147,6 +146,32 @@ export function registerAsk(state, finding, { tier, revert = "", now = Date.now(
   };
   state.asks[key] = ask;
   return { ask, created: true };
+}
+
+/** MIANYANG-87:spec 就绪待人工的票面 comment(卡片只是瞬时消息,实测被通知流淹没)。 */
+export function formatSpecReadyComment(ask = {}) {
+  const id = ask.id != null ? `#${ask.id}` : "#?";
+  const impact = String(ask.impact ?? "").trim();
+  return [
+    `[spec 就绪 · 等人工过目] ${ask.ticket ?? ""} ${ask.detail ?? ""}`.trim(),
+    `- spec 摘要:${impact ? impact.replace(/\n/g, "\n  ") : "(见分支 spec 文件)"}`,
+    "- 回执:本票 comment 回「spec 通过」→ 起 impl;回「spec 打回:<理由>」→ 重新起草",
+    `- 或 Slack 卡片 ${id} 同意 / 跳过`,
+  ].join("\n");
+}
+
+/** 票面写 spec 就绪提醒(失败不阻断卡片发送)。 */
+async function notifySpecReadyOnTicket(ctx, ask) {
+  const tracker = ctx.adapters?.tracker;
+  const item = (ctx.snapshot?.tickets ?? []).find((t) => t.number === ask.ticket);
+  if (!tracker?.comment || !item?.itemId) return false;
+  try {
+    await tracker.comment(item.itemId, formatSpecReadyComment(ask));
+    return true;
+  } catch (e) {
+    ctx.log?.(`[warn] spec 就绪 comment 写入失败:${e.message ?? e}`);
+    return false;
+  }
 }
 
 async function handleAskFindings(findings, ctx) {
@@ -180,6 +205,8 @@ async function handleAskFindings(findings, ctx) {
       ctx.log?.(`[${ask.tier === "never" ? "never" : "ask "}] ${ask.key} 卡片已发 #${ask.id}(${ask.state}) skip`);
       continue;
     }
+    // MIANYANG-87:spec 就绪 → 票面同步落一条(每张卡只写一次),与 Slack 卡片并存
+    if (created && ask.action === "spec-card") await notifySpecReadyOnTicket(ctx, ask);
     const text = formatAskCard({
       id: ask.id,
       tier: ask.tier,
