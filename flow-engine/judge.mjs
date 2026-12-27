@@ -22,6 +22,11 @@ import {
 } from "./state.mjs";
 
 const PRIORITIES = { P0: 0, P1: 1, P2: 2, P3: 3, P4: 4 };
+/** MIANYANG-76:票面 label 是否含 mt:human(3.2 含 look & feel → 必须人测,不派 agent 执行会话)。 */
+export function hasMtHuman(ticket) {
+  const labels = ticket?.labels ?? [];
+  return labels.some((l) => String(l?.name ?? l).trim() === "mt:human");
+}
 const DEFAULT_STAGES = {
   todo: "To Do",
   wip: "In Progress",
@@ -410,6 +415,13 @@ export function judgeTicket(ticket, ctx = {}) {
       out.push(finding({
         ticket: num, substate: "mt-stale-env", priority: "P1", owner: "boss", action: "mt-prep-request",
         key: `mt-env:${num}:${ctx.mtEnv.commit.slice(0, 8)}`, detail: `dev 环境 commit ${ctx.mtEnv.commit.slice(0, 8)} ≠ 票 HEAD ${(ticket.headSha ?? ticket.pr?.headSha).slice(0, 8)}:拒测,mt-prep 需 rebase/rebuild`,
+      }));
+    } else if (hasMtHuman(ticket)) {
+      // MIANYANG-76:3.2(含 look & feel)必须人测 → mt-exec 不接管;不哑巴,发幂等 mt-notice 提醒人
+      out.push(finding({
+        ticket: num, substate: "mt-human-pending", priority: "P2", owner: "me", action: "mt-notice",
+        key: mtNoticeKey(num, String(ticket.headSha ?? ticket.pr?.headSha ?? "nosha").slice(0, 8)),
+        detail: "3.2 票(mt:human):含 look & feel,必须人测;不派 agent 执行会话",
       }));
     } else {
       // MIANYANG-44:已准备后不再纯等待 —— 派手测执行会话(tier 由 policy 定,auto 即无人值守)

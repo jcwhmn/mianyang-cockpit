@@ -85,3 +85,32 @@ test("44-exec:mt-reback 票回 In Progress + 起 dev rework;非 Manual 拒做", 
   assert.equal(skipped.status, "skipped");
   assert.equal(skipped.reason, "not-in-manual-anymore");
 });
+
+// —— MIANYANG-76:mt-exec 只对 3.1 生效;3.2(mt:human)不接管,不哑巴 ——
+test("76-judge:3.1(无 mt:human)→ mt-exec 照常派", () => {
+  const f = judge(base([mtTicket({ labels: [] })])).find((x) => x.substate === "mt-pending");
+  assert.equal(f.action, "mt-exec");
+});
+
+test("76-judge:3.2(有 mt:human)→ 不派 mt-exec,转 mt-notice 提醒人", () => {
+  const out = judge(base([mtTicket({ labels: ["mt:human"] })]));
+  assert.equal(out.find((x) => x.action === "mt-exec"), undefined, "3.2 票不得被 agent 执行会话接管");
+  const human = out.find((x) => x.substate === "mt-human-pending");
+  assert.ok(human, "不哑巴:必须留一条人测提醒");
+  assert.equal(human.action, "mt-notice");
+  assert.equal(human.owner, "me");
+});
+
+test("76-judge:mt:human 用对象形状({name})也认", () => {
+  const out = judge(base([mtTicket({ labels: [{ name: "mt:human" }, { name: "backend" }] })]));
+  assert.equal(out.find((x) => x.action === "mt-exec"), undefined);
+  assert.ok(out.find((x) => x.substate === "mt-human-pending"));
+});
+
+test("76-judge:兜底幂等 —— 人工反复推票,同 sha 只产同一条 key(状态机去重)", () => {
+  const t = mtTicket({ labels: ["mt:human"] });
+  const a = judge(base([t])).find((x) => x.substate === "mt-human-pending");
+  const b = judge(base([t])).find((x) => x.substate === "mt-human-pending");
+  assert.equal(a.key, b.key);
+  assert.equal(a.key, `mt-notice:YPJ-661:eef73c44`);
+});
