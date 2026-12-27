@@ -225,3 +225,50 @@ test("MIANYANG-41:⑤ worktree 被占用 → 跳过不落 failed,释放后下轮
   const step5b = rows2.filter((x) => x.key === "close:9:5").pop();
   assert.equal(step5b.result, `removed ${wtPath}`, "释放后重跑成功");
 });
+
+// MIANYANG-87:spec 就绪待人工 → 票面同步写 comment(不只发 Slack 卡片,卡片会被通知流淹没)
+test("MIANYANG-87:spec-card ask 首次登记 → 票面写『等人工过目』comment,重跑不重复写", async () => {
+  const env = setup({ cfg: { policy: { auto: [], ask: ["spec-card"], never: ["merge-pr"] } } });
+  const comments = [];
+  const sent = [];
+  const ticket = { number: "YPJ-9", itemId: "i9", status: "In Progress", branch: "feat/YPJ-9-dev" };
+  const finding = {
+    ticket: "YPJ-9", action: "spec-card", key: "spec:YPJ-9:v1", substate: "spec-pending-review",
+    detail: "spec v1 待过目(分支无实现 commit)", impact: "0427-x.md(branch@abc123)\n目的:候选排序\n非目标:落笔",
+  };
+  const adapters = {
+    tracker: { comment: async (itemId, body) => { comments.push([itemId, body]); } },
+    notifier: { send: async () => { sent.push(1); return { ts: "1.2", channel: "C1" }; } },
+  };
+  const ctx = env.ctx({ tickets: [ticket] }, { adapters });
+
+  const r1 = await executeActions([finding], ctx);
+  assert.equal(r1.cards.length, 1, "应发 1 张卡");
+  assert.equal(comments.length, 1, "应写 1 条票面 comment");
+  const [itemId, body] = comments[0];
+  assert.equal(itemId, "i9");
+  assert.match(body, /spec 就绪 · 等人工过目/);
+  assert.match(body, /YPJ-9/);
+  assert.match(body, /spec 通过/);
+  assert.match(body, /spec 打回/);
+  assert.match(body, /候选排序/, "应带 spec 摘要");
+
+  // 同 finding 重跑:卡片与 comment 都不重复
+  await executeActions([finding], env.ctx({ tickets: [ticket] }, { adapters }));
+  assert.equal(comments.length, 1, "重跑不应重复写 comment");
+  assert.equal(sent.length, 1, "重跑不应重复发卡");
+});
+
+test("MIANYANG-87:非 spec-card 的 ask 不写票面 comment", async () => {
+  const env = setup({ cfg: { policy: { auto: [], ask: ["rerun-ci"], never: [] } } });
+  const comments = [];
+  const adapters = {
+    tracker: { comment: async (itemId, body) => { comments.push([itemId, body]); } },
+    notifier: { send: async () => ({ ts: "1.3", channel: "C1" }) },
+  };
+  await executeActions(
+    [{ ticket: "YPJ-9", action: "rerun-ci", key: "ci-flake:9:run", substate: "ci-flake", detail: "基建红" }],
+    env.ctx({ tickets: [{ number: "YPJ-9", itemId: "i9" }] }, { adapters }),
+  );
+  assert.deepEqual(comments, []);
+});
