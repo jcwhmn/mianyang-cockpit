@@ -1,7 +1,10 @@
 // MIANYANG-74:scanBoard 双列扫板 —— 一次扫描,QA/Manual Test 各建各的队;api 抖动由调用方兜。
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { scanBoard } from "./main.mjs";
+import { beatIdleLanes, beatLane, laneHeartbeatFile, scanBoard } from "./main.mjs";
 
 const A = (kind, newValue, at) => ({ kind, oldValue: null, newValue, createdAt: at });
 
@@ -84,4 +87,37 @@ test("pickLaneJobs:lane 内严格串行 —— 同 lane 多票只拾 1 张", asy
   const picked = pickLaneJobs([LANE("qa")], { qa: [ROW("a"), ROW("b")] });
   assert.equal(picked.length, 1);
   assert.equal(picked[0].row.itemId, "a");
+});
+
+// —— MIANYANG-79:per-lane 心跳落各自 runsDir ——
+test("beatLane:两 lane 心跳各写自己 runsDir/heartbeat.log(含 lane 与 busy)", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "qa-runner-lane-hb-"));
+  try {
+    const qa = { name: "qa", runsDir: path.join(dir, "qa"), busy: false };
+    const mt = { name: "mt", runsDir: path.join(dir, "mt"), busy: true };
+    assert.equal(laneHeartbeatFile(qa), path.join(qa.runsDir, "heartbeat.log"));
+    beatLane(qa, { now: 1000, note: "poll" });
+    beatLane(mt, { now: 2000, note: "progress" });
+    const qaText = readFileSync(laneHeartbeatFile(qa), "utf8");
+    const mtText = readFileSync(laneHeartbeatFile(mt), "utf8");
+    assert.match(qaText, /\[qa\] .* heartbeat busy=false poll/);
+    assert.match(mtText, /\[mt\] .* heartbeat busy=true progress/);
+    assert.equal(qaText.includes("[mt]"), false, "两 lane 心跳互不串文件");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("beatIdleLanes:只刷 !busy lane;busy lane 卡死不刷新", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "qa-runner-idle-hb-"));
+  try {
+    const qa = { name: "qa", runsDir: path.join(dir, "qa"), busy: true };
+    const mt = { name: "mt", runsDir: path.join(dir, "mt"), busy: false };
+    beatIdleLanes([qa, mt], 1000);
+    const mtText = readFileSync(laneHeartbeatFile(mt), "utf8");
+    assert.match(mtText, /heartbeat busy=false idle/);
+    assert.equal(existsSync(laneHeartbeatFile(qa)), false, "busy lane 不被 idle 节拍刷新");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
