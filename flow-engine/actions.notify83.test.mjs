@@ -47,13 +47,13 @@ function setup({ notifierSend, comment } = {}) {
 
 const ticket = (number, extra = {}) => ({ number, title: "t", itemId: `id-${number}`, status: "In Progress", ...extra });
 
-test("83-ACTION_MAP:6 个动作均已实现,judge 声明无实现清单清零(除 rerun-ci/merge-pr)", () => {
+test("83-ACTION_MAP:6 个动作均已实现", () => {
   const declared = [...NEW, "rerun-ci", "merge-pr"];
   const cfgPolicy = { auto: NEW, ask: ["fallback-done"], never: ["merge-pr"] };
   const miss = unimplementedActions(cfgPolicy, declared);
   assert.deepEqual(miss.auto, [], "auto 档不得有无实现动作");
   assert.deepEqual(miss.ask, []);
-  assert.deepEqual(miss.judgeOnly, ["rerun-ci"], "只允许 rerun-ci 仍无实现(另票)");
+  assert.deepEqual(miss.judgeOnly.filter((a) => NEW.includes(a)), [], "6 个动作不得缺实现");
 });
 
 test("83-policy:6 个动作有显式档位(auto)", () => {

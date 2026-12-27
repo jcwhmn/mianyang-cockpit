@@ -22,13 +22,15 @@ $composeFile = Join-Path $repoRoot "infra\compose\docker-compose.$Env.yaml"
 $composeArgs = @("-f", $composeFile)
 if ($Env -ne "prod") {
     $override = Join-Path ([System.IO.Path]::GetTempPath()) "yz-app-infra-$Env.override.yaml"
-    @"
-services:
-  api:
-    image: yangzhou-api:local-$Env
-  web:
-    image: yangzhou-web:local-$Env
-"@ | Set-Content -Encoding UTF8 $override
+    # MIANYANG-85:只覆盖该 env compose 实际含有的服务(test 仅 api,dev 含 web);多写 web 会触发 up 去 pull 不存在的本地镜像
+    $overlay = @("services:")
+    foreach ($svc in @("api", "web")) {
+        if (Select-String -Path $composeFile -Pattern "^  $($svc):\s*$" -Quiet) {
+            $overlay += @("  $($svc):", "    image: yangzhou-$($svc):local-$Env")
+        }
+    }
+    if ($overlay.Count -lt 3) { throw "$composeFile 里没有 api/web 服务段 —— override 无物可覆盖,疑似 compose 路径错(env=$Env)" }
+    $overlay | Set-Content -Encoding UTF8 $override
     $composeArgs += @("-f", $override)
 }
 

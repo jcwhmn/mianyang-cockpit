@@ -249,7 +249,7 @@ export async function scanBoard(api, cfg, laneList, selfName) {
  * MIANYANG-74:MT lane 单票 —— 读交接 comment → prep(detach 到交接 sha + .env.json + /api/version 校验)
  * → 按结论回派。手测执行本身归 agent/人:3.2(mt:human)与 3.1 都只备环境并转交,不在此跑套件。
  */
-async function runMtLane({ api, cfg, lane, row }) {
+export async function runMtLane({ api, cfg, lane, row }) {
   const log = (msg) => {
     beatLane(lane, { busy: true, note: "progress" });
     qlog(`${row.number} [mt] ${msg}`);
@@ -260,11 +260,17 @@ async function runMtLane({ api, cfg, lane, row }) {
     log("无 qa-handoff 交接 comment,不动作(等 QA 交票)");
     return;
   }
-  // 结论已出 → 回派,不重复 prep
+  // 结论已出不重复 prep;MIANYANG-82:pass 不再 sendBack(票留 Manual Test,等引擎 mt-passed→create-pr)
   const concl = readConclusion(comments);
-  if (concl.verdict === "pass" || concl.verdict === "fail") {
-    log(`结论已出(${concl.verdict}) → 回派原开发`);
-    await sendBack(api, cfg, row, "In Progress", concl.verdict === "pass" ? "MT 通过" : "MT 不通过");
+  if (concl.verdict === "pass") {
+    log("结论已出(pass) → 留 Manual Test 等引擎回派+建 PR");
+    // 票仍在 Manual Test:不记 done 会被本 lane 每轮重拾,挡住队列后面的票
+    if (lane.state) markDone(lane.state, { itemId: row.itemId, entryAt: row.entryAt, action: "mt-pass" });
+    return;
+  }
+  if (concl.verdict === "fail") {
+    log("结论已出(fail) → 回派原开发");
+    await sendBack(api, cfg, row, "In Progress", "MT 不通过");
     return;
   }
   if (concl.verdict === "no-result") {
