@@ -37,7 +37,7 @@ YZ=C:/Users/Administrator/bin/yz.cmd
 
 # ① 取票（没有指派 → 第一步就把票指派给自己）
 node D:/code/yangzhou/script/next-work.mjs --as 老大 --repo jcwhmn/mianyang-cockpit   # 七源扫描
-$YZ items show MIANYANG-N                    # 回读：状态/指派/sprint
+$YZ items show MIANYANG-N                    # 回读四样：状态/指派/sprint/预估+起止+依赖（description 依赖段）——起止未到或依赖票未 Done 的票不取，顺延下一张
 $YZ assign MIANYANG-N 老大                   # 未指派才做（老二填 老二）
 $YZ items assign MIANYANG-N "V3 FlowEngine"  # 无 sprint 才做
 

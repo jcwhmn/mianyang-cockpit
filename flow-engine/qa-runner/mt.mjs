@@ -11,6 +11,21 @@ export function envJsonBody({ ticket, branch, sha, builtAt = null, stackState = 
   return { ticket, branch: branch ?? null, sha, builtAt, stackState, seededFor, manualSha };
 }
 
+/**
+ * 栈版本探针:直接打 lane 自己的 API 基址(8081 dev / 8082 test),不走 tracker(8080 = prod)。
+ * 读不到返 null —— 调用方按 versionMismatch 报「栈未自证 commit」失败,不猜测。
+ */
+export async function fetchVersion(apiBase, doFetch = fetch) {
+  const base = String(apiBase ?? "").replace(/\/$/, "");
+  if (!base) return null;
+  try {
+    const r = await doFetch(`${base}/api/version`, { signal: AbortSignal.timeout(10_000) });
+    return r?.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function envJsonPath(repoRoot) {
   return path.join(repoRoot, ENV_FILE);
 }

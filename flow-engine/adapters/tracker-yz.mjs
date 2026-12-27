@@ -20,6 +20,19 @@ function defaultExec(cmd, args) {
   });
 }
 
+/** MIANYANG-77:拉未读通知源(原 wake-watcher fetchUnread 同接口);cfg = cfg.tracker 段。 */
+export async function fetchNotifications(cfg, fetchImpl = fetch, read = readFileSync) {
+  const server = String(cfg?.server ?? "").replace(/\/$/, "");
+  if (!server) throw new Error("fetchNotifications: 缺 tracker.server");
+  const token = JSON.parse(read(expandHome(cfg?.sessionFile))).token;
+  const r = await fetchImpl(`${server}/api/notifications`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!r.ok) throw new Error(`/api/notifications ${r.status}`);
+  return r.json();
+}
+
 export function createTracker(cfg, deps = {}) {
   const fetchImpl = deps.fetch ?? fetch;
   const read = deps.readFile ?? ((file) => readFileSync(file, "utf8"));

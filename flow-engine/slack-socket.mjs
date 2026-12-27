@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// YPJ-652(spec 0405):Slack Socket Mode 入站命令 —— @bot <agent> [指令] → 写 mailbox ping → wake-watcher 唤醒。
+// YPJ-652(spec 0405):Slack Socket Mode 入站命令 —— @bot <agent> [指令] → 写 mailbox ping → judge notify-wake 唤醒(MIANYANG-77 起)。
 // 零公网暴露(出站 WSS)、零新依赖(Node 内置 WebSocket/fetch)。事件只产触发契机,不清洗流程(设计 §1)。
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";

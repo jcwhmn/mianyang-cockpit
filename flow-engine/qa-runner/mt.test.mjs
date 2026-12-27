@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { envJsonBody, envState, prepMt, readEnvJson, versionMismatch, writeEnvJson } from "./mt.mjs";
+import { envJsonBody, envState, fetchVersion, prepMt, readEnvJson, versionMismatch, writeEnvJson } from "./mt.mjs";
 
 const SHA = "a".repeat(40);
 const SHA2 = "b".repeat(40);
@@ -96,4 +96,15 @@ test("prepMt:旧 sha 环境 + 新交接 sha → stale 标出(mt-stale-env)", asy
   const r = await prepMt({ repoRoot: "/x", ticket: "YPJ-1", sha: SHA, deps: d });
   assert.equal(r.stale, true);
   assert.equal(r.ok, true);
+});
+test("fetchVersion:打 lane 自己的基址(/api/version),不走 tracker;非 ok / 网络错 → null", async () => {
+  const seen = [];
+  const ok = (body) => async (url) => { seen.push(url); return { ok: true, json: async () => body }; };
+  assert.deepEqual(await fetchVersion("http://127.0.0.1:8081", ok({ commit: "abc" })), { commit: "abc" });
+  assert.equal(seen[0], "http://127.0.0.1:8081/api/version", "必须打 /api/version,不是 /version");
+  await fetchVersion("http://127.0.0.1:8081/", ok({ commit: "abc" }));
+  assert.equal(seen[1], "http://127.0.0.1:8081/api/version", "尾斜杠归一");
+  assert.equal(await fetchVersion("http://127.0.0.1:8081", async () => ({ ok: false })), null);
+  assert.equal(await fetchVersion("http://127.0.0.1:8081", async () => { throw new Error("ECONNREFUSED"); }), null);
+  assert.equal(await fetchVersion("", ok({})), null);
 });

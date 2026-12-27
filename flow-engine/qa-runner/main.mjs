@@ -9,8 +9,8 @@ import { portBusy, rebuildTest, waitHealthy } from "./build.mjs";
 import { parseChecklist } from "./checklist.mjs";
 import { loadConfig } from "./config.mjs";
 import { branchDiffEmpty, checkoutDetached, diffStat, fetchPrune, hasOpenPr, headSha, remoteBranchExists } from "./git.mjs";
-import { handoffSha, readConclusion } from "./handoff.mjs";
-import { prepMt } from "./mt.mjs";
+import { buildHandoff, handoffSha, readConclusion, truncateLines } from "./handoff.mjs";
+import { fetchVersion, prepMt } from "./mt.mjs";
 import { pidAlive, waitUnlocked } from "./lock.mjs";
 import { notify } from "./notify.mjs";
 import { run } from "./proc.mjs";
@@ -70,6 +70,7 @@ async function main() {
       name,
       statusName: lc.statusName,
       repoRoot: lc.repoRoot,
+      apiUrl: lc.apiUrl, // MT prep 的 /api/version 探针打这个基址(不是 tracker 的 8080)
       runsDir: lc.runsDir,
       busy: false,
       busySince: 0,
@@ -194,7 +195,10 @@ export async function scanBoard(api, cfg, laneList, selfName) {
   }
   const out = {};
   for (const lane of laneList) {
-    out[lane.name] = buildQueue({ entries, members, qaMemberName: selfName, qaStatusName: lane.statusName });
+    // MT 列的票在「转手测」时被改派给 notifyMember(me):只有把 me 当本 lane 的「交接人」,
+    // resolveDeveloper 才会沿活动流回溯到真正的原开发者(转手测前最后一次 assigned);否则回派会派给 me 自己
+    const laneSelf = lane.name === "mt" ? cfg.notifyMember : selfName;
+    out[lane.name] = buildQueue({ entries, members, qaMemberName: laneSelf, qaStatusName: lane.statusName });
     if (dryRun) {
       for (const r of out[lane.name]) {
         const plan = parseChecklist(entries.find((e) => e.item.itemId === r.itemId).item.description);
@@ -240,7 +244,7 @@ async function runMtLane({ api, cfg, lane, row }) {
     ticket,
     branch: row.branch,
     sha,
-    getVersion: () => api.request("GET", "/version").catch(() => null),
+    getVersion: () => fetchVersion(lane.apiUrl), // 必须打 lane 自己的栈:8081/8082;用 tracker(8080)会拿 prod 冒充 dev
   });
   if (!prep.ok) {
     log(`prep 失败:${prep.reason}`);
@@ -445,9 +449,28 @@ async function runOne({ api, cfg, state, row, me, statusId, lane }) {
     await api.setStatus(row.itemId, statusId(MANUAL));
     await assignTo(api, cfg, row, cfg.notifyMember, "user");
     await api.comment(row.itemId, successComment({ number: row.number, branch: row.branch, sha, plan, e2e, apiHttp, runRelDir: relDir }));
+    // MIANYANG-75:QA → MT 交接契约 —— mode 由票面 label mt:human 定(有 = 3.2 必须人测,无 = 3.1 agent 测);
+    // fenced JSON 机器读,MT prep detach 到此 sha,不重跑 e2e/api.http(auto 只作证据)
+    // 读 label 失败不能静默当 3.1:3.2(含 look & feel)必须人测,降级必须留痕
+    const labels = await api.labels(row.itemId).catch((e) => {
+      log(`label 读取失败,按 3.1 处理(若本票应 3.2 请补 mt:human):${e?.message ?? e}`);
+      return [];
+    });
+    const mode = labels.some((l) => String(l?.name ?? l).includes("mt:human")) ? "3.2" : "3.1";
+    const handoff = buildHandoff({
+      ticket: `${cfg.project}-${row.number}`,
+      sha,
+      branch: row.branch,
+      runDir: relDir,
+      auto: { e2e: e2e ? { total: e2e.total, passed: e2e.passed } : null, apiHttp: apiHttp?.summary ?? null },
+      manualTests: plan.manualTests ?? [],
+      mode,
+    });
+    await api.comment(row.itemId, handoff);
+    log(`交接已发(mode=${mode},manualTests=${plan.manualTests?.length ?? 0})`);
     await notify(cfg, {
-      title: `${row.number} 待手工测试`,
-      lines: [row.title, ...plan.manualTests.map((t) => `· ${t}`)],
+      title: `${row.number} 待手工测试(mode=${mode})`,
+      lines: truncateLines([row.title, ...(plan.manualTests ?? []).map((t) => `· ${t}`)]),
     }).catch(() => {});
     return done("manual-test");
   }

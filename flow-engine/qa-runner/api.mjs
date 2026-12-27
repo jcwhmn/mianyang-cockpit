@@ -79,19 +79,15 @@ export class YzApi {
   activity(itemId) {
     return this.request("GET", `/api/items/${itemId}/activity`);
   }
-  /** MIANYANG-74:票面 comment(按时间升序) —— MT lane 从中找最后一条 qa-handoff / 读结论。 */
+  /** MIANYANG-74:票面 comment —— 注意 yz API 返回「最新在前」,顺序归一见 handoff.mjs ordered()。 */
   async comments(itemId) {
     const r = await this.request("GET", `/api/items/${itemId}/comments`);
     return Array.isArray(r) ? r : (Array.isArray(r?.comments) ? r.comments : []);
   }
-  /** MIANYANG-74:票面 label(读 mt:human 定手测分档);labels 在 item 详情端点(body.labels)。 */
+  /** MIANYANG-75:票面 label(读 mt:human 定 mode);labels 在 item 详情端点(body.labels),无 → 空数组不炸。 */
   async labels(itemId) {
-    try {
-      const detail = await this.item(itemId);
-      return Array.isArray(detail?.labels) ? detail.labels : [];
-    } catch {
-      return [];
-    }
+    const detail = await this.item(itemId); // 失败上抛:由调用方显式降级并留日志,不能静默当「无 label」
+    return Array.isArray(detail?.labels) ? detail.labels : [];
   }
   members(key) {
     return this.request("GET", `/api/projects/${key}/members`);
