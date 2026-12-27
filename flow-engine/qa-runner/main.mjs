@@ -3,6 +3,7 @@
 // 用法:node script/qa-runner/main.mjs [--once] [--dry-run] [--interval <ms>]
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { YzApi } from "./api.mjs";
 import { portBusy, rebuildTest, waitHealthy } from "./build.mjs";
 import { parseChecklist } from "./checklist.mjs";
@@ -11,14 +12,13 @@ import { branchDiffEmpty, checkoutDetached, diffStat, fetchPrune, hasOpenPr, hea
 import { pidAlive, waitUnlocked } from "./lock.mjs";
 import { notify } from "./notify.mjs";
 import { run } from "./proc.mjs";
-import { alreadyDone, buildQueue, pickRunnable, recordEnvFailure } from "./queue.mjs";
+import { buildQueue, pickRunnable, recordEnvFailure } from "./queue.mjs";
 import { acquireLock, releaseLock } from "./singleton.mjs";
 import { bumpAnomaly, cachedSteps, loadState, markDone, markStep, saveState } from "./state.mjs";
 import { resetTestDb, runApiHttp, runE2e } from "./verify.mjs";
 import { ACTION, decide } from "./verdict.mjs";
 import { anomalyComment, createPr, failureComment, prBody, successComment, zeroDiffComment } from "./writeback.mjs";
 
-const QA = "QA";
 const MANUAL = "Manual Test";
 const IN_PROGRESS = "In Progress";
 const DONE = "Done";
@@ -28,6 +28,8 @@ const ANOMALY_LIMIT = 2;
 const argv = process.argv.slice(2);
 const once = argv.includes("--once");
 const dryRun = argv.includes("--dry-run");
+// MIANYANG-74:MT lane 执行流等交接契约(MIANYANG-75)落地,门关时不拾票不哑跑
+const mtEnabled = argv.includes("--mt");
 const intervalArg = argv.indexOf("--interval");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,22 +46,38 @@ const qerr = (msg) => console.error(`[qa] ${ts()} ${msg}`);
 
 // YPJ-509(spec 0299)/YPJ-528(spec 0315):环境故障记账,进程生命周期(重启即清,跨进程仍可重试)。
 // Map<itemId,{attempts,nextAt}>:退避未到期不拾起,3 次重试(1/3/9 分钟)耗尽才拉黑。
-// 必须模块顶层:alertEnv 是模块级函数,与 pickNext 的过滤共用同一 Map。
-const attempted = new Map();
+// 必须模块顶层:alertEnv 是模块级函数,退避记账 Map 按 lane 分(lane.attempted),不再用模块级单 Map
 
 async function main() {
   const cfg = loadConfig();
   if (intervalArg > -1) cfg.pollIntervalMs = Number(argv[intervalArg + 1]);
   const api = new YzApi(cfg);
-  const state = loadState(cfg.runsDir);
 
-  // YPJ-562(spec 0331):单例守卫 —— 活实例拒双开;死 PID 覆写自愈;退出时清自己的锁
-  const singletonLock = path.join(cfg.runsDir, "qa-runner.lock");
-  const acquired = acquireLock(singletonLock, process.pid, pidAlive);
+  // MIANYANG-74:全局单实例 worker.lock(进程生命周期)——活实例拒双开;死 PID 覆写自愈;退出时清自己的锁
+  const workerLock = path.join(cfg.lanes.qa.runsDir, "worker.lock");
+  const acquired = acquireLock(workerLock, process.pid, pidAlive);
   if (!acquired.ok) {
-    qerr(`Runner 已在运行(PID ${acquired.owner}),拒绝双开`);
+    qerr(`Worker 已在运行(PID ${acquired.owner}),拒绝双开`);
     process.exit(1);
   }
+
+  // 每 lane 一套独立运行态:状态文件/退避记账/心跳/忙碌标记互不串(心跳按 lane 分别记,MT 卡死也要告警)
+  const lanes = {};
+  for (const [name, lc] of Object.entries(cfg.lanes)) {
+    lanes[name] = {
+      name,
+      statusName: lc.statusName,
+      repoRoot: lc.repoRoot,
+      runsDir: lc.runsDir,
+      busy: false,
+      busySince: 0,
+      lastBeat: Date.now(),
+      attempted: new Map(),
+      state: loadState(lc.runsDir),
+    };
+  }
+  const activeLanes = mtEnabled ? Object.values(lanes) : [lanes.qa];
+  const state = lanes.qa.state; // QA lane 状态沿用旧入口(向后兼容既有 state.json 语义)
   const me = await api.request("GET", "/api/members/me");
   const project = await api.project(cfg.project);
   const statusId = (name) => {
@@ -67,86 +85,128 @@ async function main() {
     if (!hit) throw new Error(`项目 ${cfg.project} 无状态列「${name}」`);
     return hit.statusId;
   };
-  qlog(`账号 ${me.displayName} · 项目 ${cfg.project} · ${cfg.baseUrl}${dryRun ? " · DRY-RUN" : ""}`);
+  qlog(`账号 ${me.displayName} · 项目 ${cfg.project} · ${cfg.baseUrl}${dryRun ? " · DRY-RUN" : ""} · lane=${activeLanes.map((l) => l.name).join("+")}`);
 
   // YPJ-562(spec 0331):空转心跳 —— 无票可拾时每 5 分钟一行,活着一眼可见
   const IDLE_BEAT_MS = 5 * 60_000;
-  let lastBeat = Date.now();
 
   for (;;) {
-    // YPJ-558(spec 0329):扫板在单票 try 之外 —— fetch 抖动不再沿顶层 catch exit(1),记日志进下一轮
-    let row = null;
+    // MIANYANG-74:扫板一次,双 lane 各建各的队;扫板在单票 try 之外(YPJ-558) —— fetch 抖动记日志进下一轮
+    let scan = null;
     try {
-      row = await pickNext(api, cfg, state, me.displayName, attempted);
+      scan = await scanBoard(api, cfg, activeLanes, me.displayName);
     } catch (e) {
       qerr(`扫板失败,本轮跳过:${e.message ?? e}`);
       if (once) break;
       await sleep(cfg.pollIntervalMs);
       continue;
     }
-    if (!row) {
-      if (once) break;
-      if (Date.now() - lastBeat >= IDLE_BEAT_MS) {
-        qlog("idle poll…");
-        lastBeat = Date.now();
+
+    // lane 内严格串行(busy 不拾),lane 间 async 并发(并发 1+1)
+    const jobs = [];
+    for (const lane of activeLanes) {
+      if (lane.busy) {
+        if (Date.now() - lane.lastBeat >= IDLE_BEAT_MS) {
+          qlog(`lane ${lane.name} 执行中(${Math.round((Date.now() - lane.busySince) / 60_000)}min)…`);
+          lane.lastBeat = Date.now();
+        }
+        continue;
       }
-      await sleep(cfg.pollIntervalMs);
-      continue;
-    }
-    lastBeat = Date.now();
-    try {
-      await runOne({ api, cfg, state, row, me, statusId });
-    } catch (e) {
-      // YPJ-547(spec 0318):异常不再只进 console —— run.log/票面/通知三处落痕,本轮停手(防无限重跑)
-      await recordAnomaly(
-        { api, cfg, state, row, log: row.log ?? ((m) => qerr(`${row.number} ${m}`)), relDir: row.relDir ?? "", done: row.done },
-        { step: "run", detail: e.message },
+      const row = pickRunnable(scan[lane.name] ?? [], lane.state, lane.attempted);
+      if (!row) continue;
+      lane.busy = true;
+      lane.busySince = Date.now();
+      lane.lastBeat = Date.now();
+      jobs.push(
+        runLaneRow({ api, cfg, lane, row, me, statusId })
+          .catch(() => {})
+          .finally(() => {
+            lane.busy = false;
+          }),
       );
     }
+
+    if (jobs.length > 0) await Promise.allSettled(jobs);
+    else if (Date.now() - Math.max(...activeLanes.map((l) => l.lastBeat)) >= IDLE_BEAT_MS) {
+      qlog("idle poll…");
+      for (const lane of activeLanes) lane.lastBeat = Date.now();
+    }
+    for (const lane of activeLanes) saveState(lane.runsDir, lane.state);
     if (once) break;
+    await sleep(cfg.pollIntervalMs);
   }
-  saveState(cfg.runsDir, state);
+  for (const lane of activeLanes) saveState(lane.runsDir, lane.state);
 }
 
-/** A1–A4 + A3 已处理后自增;dry-run 只列队列不取执行。 */
-async function pickNext(api, cfg, state, selfName, attempted) {
+/** MIANYANG-74:单票执行外壳 —— 每 lane 执行期锁 + 异常记账;单 lane 卡死不影响另一 lane(jobs 并发 + catch 児底)。 */
+async function runLaneRow({ api, cfg, lane, row, me, statusId }) {
+  const laneLock = path.join(lane.runsDir, lane.name === "qa" ? "qa-runner.lock" : "runtime.lock");
+  const got = acquireLock(laneLock, process.pid, pidAlive);
+  if (!got.ok) {
+    qerr(`lane ${lane.name} 执行锁被占(PID ${got.owner}),本票本轮跳过`);
+    return;
+  }
+  try {
+    row.laneAttempted = lane.attempted; // alertEnv 退避记账按 lane 分(MIANYANG-74)
+    if (lane.name === "mt") {
+      // MT 执行流等交接契约(MIANYANG-75):门开着也不哑跑,只记日志不取票
+      qlog(`lane mt 拾到 ${row.number} 但执行流未接入(MIANYANG-75),暂不处理`);
+      return;
+    }
+    await runOne({ api, cfg, state: lane.state, row, me, statusId, lane });
+  } catch (e) {
+    // YPJ-547(spec 0318):异常不再只进 console —— run.log/票面/通知三处落痕,本轮停手(防无限重跑)
+    await recordAnomaly(
+      { api, cfg, state: lane.state, row, log: row.log ?? ((m) => qerr(`${row.number} ${m}`)), relDir: row.relDir ?? "", done: row.done },
+      { step: "run", detail: e.message },
+    );
+  } finally {
+    releaseLock(laneLock, process.pid);
+  }
+}
+
+/** MIANYANG-74:扫一次板,每 lane 一条队(QA 列 / Manual Test 列);dry-run 双队都列。 */
+export async function scanBoard(api, cfg, laneList, selfName) {
   const items = await api.listItems(cfg.project);
-  const qaItems = items.filter((i) => i.status === QA);
-  if (qaItems.length === 0) return null;
+  const laneStatuses = laneList.map((l) => l.statusName);
+  const candidates = items.filter((i) => laneStatuses.includes(i.status));
+  if (candidates.length === 0) return {};
   const members = await api.members(cfg.project);
   const entries = [];
-  for (const item of qaItems) {
+  for (const item of candidates) {
     entries.push({
       item,
       detail: await api.item(item.itemId),
       activities: await api.activity(item.itemId),
     });
   }
-  const rows = buildQueue({ entries, members, qaMemberName: selfName, qaStatusName: QA });
-  if (dryRun) {
-    for (const r of rows) {
-      const plan = parseChecklist(entries.find((e) => e.item.itemId === r.itemId).item.description);
-      console.log(
-        `[dry-run] ${ts()} ${r.number} 返工=${r.rework} entry=${r.entryAt} branch=${r.branch} dev=${r.developer?.name ?? "?"} ` +
-          `plan=${JSON.stringify(plan)} 已完成=${alreadyDone(state, r)}`,
-      );
+  const out = {};
+  for (const lane of laneList) {
+    out[lane.name] = buildQueue({ entries, members, qaMemberName: selfName, qaStatusName: lane.statusName });
+    if (dryRun) {
+      for (const r of out[lane.name]) {
+        const plan = parseChecklist(entries.find((e) => e.item.itemId === r.itemId).item.description);
+        console.log(
+          `[dry-run:${lane.name}] ${ts()} ${r.number} 返工=${r.rework} entry=${r.entryAt} branch=${r.branch} dev=${r.developer?.name ?? "?"} ` +
+            `清单=${JSON.stringify({ e2e: plan.e2e ?? null, apiHttp: Boolean(plan.apiHttp), manual: plan.manualTests?.length ?? 0 })}`,
+        );
+      }
     }
-    return null;
   }
-  return pickRunnable(rows, state, attempted);
+  return out;
 }
 
-async function runOne({ api, cfg, state, row, me, statusId }) {
-  const runDir = path.join(cfg.runsDir, `${stamp()}-${row.number}`);
+async function runOne({ api, cfg, state, row, me, statusId, lane }) {
+  const runDir = path.join(lane.runsDir, `${stamp()}-${row.number}`);
   mkdirSync(runDir, { recursive: true });
-  const relDir = path.relative(cfg.repoRoot, runDir).replace(/\\/g, "/");
+  const relDir = path.relative(lane.repoRoot, runDir).replace(/\\/g, "/");
   const log = (msg) => {
     qlog(`${row.number} ${msg}`);
     appendFileSync(path.join(runDir, "run.log"), `${new Date().toISOString()} ${msg}\n`);
   };
   const done = (action) => {
     markDone(state, { itemId: row.itemId, entryAt: row.entryAt, runDir: relDir, action });
-    saveState(cfg.runsDir, state);
+    saveState(lane.runsDir, state);
   };
   // YPJ-547(spec 0318):主循环 catch 需要日志出口与标记 —— 异常可能发生在本函数内部任意处
   Object.assign(row, { log, relDir, done });
@@ -159,12 +219,12 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
     await sendBack(api, cfg, row, IN_PROGRESS, "缺分支引用");
     return done("anomaly-nobranch");
   }
-  const fetched = await fetchPrune(cfg.repoRoot);
+  const fetched = await fetchPrune(lane.repoRoot);
   if (!fetched.ok) {
     await alertEnv(api, cfg, row, me, "git fetch 失败", fetched.detail);
     return;
   }
-  if (!(await remoteBranchExists(cfg.repoRoot, row.branch))) {
+  if (!(await remoteBranchExists(lane.repoRoot, row.branch))) {
     await api.comment(row.itemId, `[QA Runner] 远端分支不存在:${row.branch}。请 push 分支后重新移入 QA。`);
     await sendBack(api, cfg, row, IN_PROGRESS, `远端分支不存在:${row.branch}`);
     return done("anomaly-nobranch");
@@ -172,8 +232,8 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
 
   // B3:执行前再确认仍在 QA
   const fresh = await api.item(row.itemId);
-  if (fresh.status !== QA) {
-    await api.comment(row.itemId, `[QA Runner] 票已离开 QA(${fresh.status}),运行中止。`);
+  if (fresh.status !== lane.statusName) {
+    await api.comment(row.itemId, `[Runner] 票已离开列(${fresh.status}),运行中止。`);
     log("票已离开 QA,中止");
     return;
   }
@@ -189,19 +249,19 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
   }
 
   // C:切分支 + 依赖 + 重建
-  const co = await checkoutDetached(cfg.repoRoot, row.branch);
+  const co = await checkoutDetached(lane.repoRoot, row.branch);
   if (!co.ok) {
     await alertEnv(api, cfg, row, me, "切分支失败", co.detail);
     return;
   }
-  const sha = await headSha(cfg.repoRoot);
+  const sha = await headSha(lane.repoRoot);
   log(`分支就绪 ${row.branch}@${sha}`);
   // YPJ-530(spec 0317):同 headSha 已绿阶段不重跑(rework 从失败点续跑;sha 变自动作废)
   const steps = cachedSteps(state, row.itemId, sha);
   const stepLog = (name) => log(`${name} 同 sha 已绿,跳过`);
   const mark = (step, value) => {
     markStep(state, row.itemId, sha, step, value);
-    saveState(cfg.runsDir, state);
+    saveState(lane.runsDir, state);
   };
   if (steps.install) stepLog("pnpm install");
   else {
@@ -211,7 +271,7 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
       process.platform === "win32"
         ? ["/d", "/s", "/c", "pnpm install --frozen-lockfile"]
         : ["install", "--frozen-lockfile"],
-      { cwd: path.join(cfg.repoRoot, "web"), timeoutMs: cfg.timeouts.install },
+      { cwd: path.join(lane.repoRoot, "web"), timeoutMs: cfg.timeouts.install },
     );
     if (inst.code !== 0) {
       await alertEnv(api, cfg, row, me, "pnpm install 失败", inst.stderr || inst.stdout);
@@ -224,7 +284,7 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
   if (buildGreen) buildGreen = await waitHealthy(5_000);
   if (buildGreen) stepLog("重建 test");
   else {
-    const build = await rebuildTest({ repoRoot: cfg.repoRoot, mainRepoRoot: cfg.mainRepoRoot, timeouts: cfg.timeouts, log });
+    const build = await rebuildTest({ repoRoot: lane.repoRoot, mainRepoRoot: cfg.mainRepoRoot, timeouts: cfg.timeouts, log });
     if (!build.ok) {
       if (build.faultClass === "build") {
         await api.comment(row.itemId, failureComment({
@@ -261,7 +321,7 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
   if (plan.e2e && !e2e) {
     log(`跑 e2e(${plan.e2e})`);
     e2e = await runE2e({
-      repoRoot: cfg.repoRoot, spec: plan.e2e, frontPort: cfg.e2eFrontPort,
+      repoRoot: lane.repoRoot, spec: plan.e2e, frontPort: cfg.e2eFrontPort,
       outDir: runDir, timeoutMs: cfg.timeouts.e2e, workers: cfg.e2eWorkers,
     });
     writeFileSync(path.join(runDir, "e2e.stdout.log"), e2e.raw + "\n" + e2e.stderr);
@@ -277,13 +337,13 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
     // api.http 非幂等(实锤:同库连跑两次,第二次固定 8 处红) → 每次尝试都必须先清库补种,
     // 否则"重跑一次"只是在脏库上再红一遍,白费 3 分钟。
     for (let attempt = 1; attempt <= 2 && !apiHttp?.ok; attempt++) {
-      const reset = await resetTestDb({ repoRoot: cfg.repoRoot, timeoutMs: cfg.timeouts.install });
+      const reset = await resetTestDb({ repoRoot: lane.repoRoot, timeoutMs: cfg.timeouts.install });
       if (!reset.ok) {
         await alertEnv(api, cfg, row, me, "清测试库失败", reset.detail);
         return;
       }
       log(`跑 api.http(第 ${attempt} 次,已清库补种)`);
-      const r = await runApiHttp({ repoRoot: cfg.repoRoot, timeoutMs: cfg.timeouts.apiHttp });
+      const r = await runApiHttp({ repoRoot: lane.repoRoot, timeoutMs: cfg.timeouts.apiHttp });
       writeFileSync(path.join(runDir, `api-http.attempt${attempt}.log`), r.raw + "\n" + r.stderr);
       if (r.lockConflict) {
         await alertEnv(api, cfg, row, me, "api.http 抢锁冲突", r.stderr || r.raw);
@@ -330,7 +390,7 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
   }
 
   // YPJ-529(spec 0316):零差异分支(无代码改动票)不建 PR —— gh 必报 No commits 并引发重跑循环;按判过直推 Done
-  const diff = await branchDiffEmpty(cfg.repoRoot);
+  const diff = await branchDiffEmpty(lane.repoRoot);
   if (diff.ok && diff.empty) {
     log("零差异(无代码改动)→ 跳过 PR,直推 Done");
     await api.setStatus(row.itemId, statusId(DONE));
@@ -342,14 +402,14 @@ async function runOne({ api, cfg, state, row, me, statusId }) {
   // createPr:已有 open PR 则不重复建(F6)
   // YPJ-547(spec 0318):动作步整体兑底 —— 535 实锤就是 gh pr create 报错落进外层洞
   try {
-    const existing = await hasOpenPr(cfg.repoRoot, row.branch);
+    const existing = await hasOpenPr(lane.repoRoot, row.branch);
     const prUrl = existing?.url ?? (await createPr({
       api, itemId: row.itemId, number: row.number, title: row.title, branch: row.branch, sha,
       body: prBody({
         number: row.number, title: row.title, branch: row.branch, sha, plan, e2e, apiHttp,
-        diffStat: await diffStat(cfg.repoRoot), runRelDir: relDir,
+        diffStat: await diffStat(lane.repoRoot), runRelDir: relDir,
       }),
-      cwd: cfg.repoRoot,
+      cwd: lane.repoRoot,
     }));
     if (e2e || apiHttp) {
       await api.comment(row.itemId, successComment({ number: row.number, branch: row.branch, sha, plan, e2e, apiHttp, prUrl, runRelDir: relDir }));
@@ -429,7 +489,7 @@ async function assignTo(api, cfg, row, target, label) {
 
 /** F5:环境故障——comment + 不改状态不改指派 + 通知用户;并记入 attempted 退避(YPJ-528:1/3/9 分钟,耗尽才拉黑)。 */
 async function alertEnv(api, cfg, row, me, title, detail) {
-  const rec = recordEnvFailure(attempted, row.itemId); // spec 0299/0315:全部环境故障出口记账
+  const rec = recordEnvFailure(row.laneAttempted, row.itemId); // spec 0299/0315:全部环境故障出口记账
   const retry = rec.nextAt === null
     ? `重试耗尽(${rec.attempts} 次),本进程不再跑该票`
     : `第 ${rec.attempts} 次,约 ${Math.round((rec.nextAt - Date.now()) / 60000)} 分钟后重试`;
@@ -441,11 +501,14 @@ async function alertEnv(api, cfg, row, me, title, detail) {
   qerr(`${row.number} 环境故障:${title}(${retry})`);
 }
 
-main().catch(async (e) => {
-  qerr(`致命:${e.stack ?? e.message}`);
-  // YPJ-562(spec 0331):致命出口清自己的锁,免得下个启动者探活误判(锁文件本就支持死 PID 自愈,这里清是省一轮)
-  try {
-    releaseLock(path.join(loadConfig().runsDir, "qa-runner.lock"), process.pid);
-  } catch {}
-  process.exit(1);
-});
+// MIANYANG-74:main-guard —— 被单测 import 时不自启主循环
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(async (e) => {
+    qerr(`致命:${e.stack ?? e.message}`);
+    // YPJ-562(spec 0331):致命出口清自己的锁,免得下个启动者探活误判(锁文件本就支持死 PID 自愈,这里清是省一轮)
+    try {
+      releaseLock(path.join(loadConfig().lanes.qa.runsDir, "worker.lock"), process.pid);
+    } catch {}
+    process.exit(1);
+  });
+}
