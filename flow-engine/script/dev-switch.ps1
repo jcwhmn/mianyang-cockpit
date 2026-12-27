@@ -67,6 +67,15 @@ Pop-Location
 powershell -File (Join-Path $PSScriptRoot "app-infra.ps1") rebuild dev
 if ($LASTEXITCODE -ne 0) { throw "app-infra rebuild dev 失败(exit $LASTEXITCODE)" }
 
+# rebuild 链自证(评审点:担心 build 只拎现成 jar):app-infra build 第 1 步就是 ./gradlew :api:bootJar,
+# 产出的 jar 必带本检出 commit;对不上 = 镜像是陈货 / 烤错仓,当场上报(不靠人工看日志)
+$jarInfo = Join-Path $repoRoot "backend/api/build/generated/git-info/git-info.properties"
+if (-not (Test-Path $jarInfo)) { throw "rebuild 后无 $jarInfo —— app-infra build 未跑或烤的不是本检出 $repoRoot" }
+$jarCommit = ((Select-String -Path $jarInfo -Pattern '^commit=' | Select-Object -First 1).Line -replace '^commit=', '') -replace '\\\\:', ':'
+if ($jarCommit -and $sha -notlike "$($jarCommit.Substring(0,8))*" -and $jarCommit -notlike "$($sha.Substring(0,8))*") {
+    throw "jar 不是本检出:git-info commit $jarCommit vs worktree $($sha.Substring(0,8))($repoRoot)"
+}
+
 # 交接 sha 校验(MIANYANG-73):重建后 /api/version 的 commit 必须等于刚切出的 sha,
 # 不符 = 镜像旧/构建没生效,fail-fast 中止且不落 .env.json
 $version = Invoke-RestMethod -Uri "$($ApiBase.TrimEnd('/'))/api/version" -TimeoutSec 30
