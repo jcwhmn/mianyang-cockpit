@@ -383,7 +383,12 @@ export function judgeTicket(ticket, ctx = {}) {
 
   if (status === stages.manual) {
     const passed = comments.some((c) => bodyOf(c).trim() === "通过");
-    const failComment = comments.find((c) => /(^|[^:])失败[:：]/.test(bodyOf(c)) && !/\[QA Runner\]/.test(bodyOf(c)));
+    // MIANYANG-75 契约结论是「通过/不通过」;旧式「失败:...」保留兼容
+    const failComment = comments.find((c) => {
+      const body = bodyOf(c);
+      if (/\[QA Runner\]/.test(body)) return false;
+      return /(^|[^:])失败[:：]/.test(body) || body.trim() === "不通过";
+    });
     if (passed) {
       out.push(finding({
         ticket: num, substate: "mt-pass", priority: "P1", owner: "aux", action: "create-pr",

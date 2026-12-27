@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { beatIdleLanes, beatLane, laneHeartbeatFile, runMtLane, scanBoard } from "./main.mjs";
+import { alreadyDone } from "./queue.mjs";
 
 const A = (kind, newValue, at) => ({ kind, oldValue: null, newValue, createdAt: at });
 
@@ -134,15 +135,18 @@ function mtApi(comments) {
   };
 }
 const mtCfg = { project: "YPJ", stages: { manual: "Manual Test", wip: "In Progress" } };
-const mtRow = () => ({ itemId: "i1", number: 82, title: "MT 票", branch: "feat/x", developer: { memberId: "m1" } });
+const mtRow = () => ({ itemId: "i1", number: 82, title: "MT 票", branch: "feat/x", developer: { memberId: "m1" }, entryAt: "2026-12-27T00:00:00Z" });
 const mtHandoff = () => ({
   body: "```json\n" + JSON.stringify({ v: 1, kind: "qa-handoff", ticket: "YPJ-82", sha: "a".repeat(40), branch: "feat/x" }) + "\n```",
 });
 
 test("runMtLane:结论=pass 不 sendBack(不 move/assign,票留 Manual Test)", async () => {
   const api = mtApi([mtHandoff(), { body: "通过" }]);
-  await runMtLane({ api, cfg: mtCfg, lane: { name: "mt" }, row: mtRow() });
+  const lane = { name: "mt", state: { items: {} } };
+  const row = mtRow();
+  await runMtLane({ api, cfg: mtCfg, lane, row });
   assert.deepEqual(api.calls, []);
+  assert.equal(alreadyDone(lane.state, row), true, "pass 后记 done,MT lane 不再重拾挡住后面的票");
 });
 
 test("runMtLane:结论=fail 仍回派 In Progress + 原开发者", async () => {

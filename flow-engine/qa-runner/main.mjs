@@ -264,6 +264,8 @@ export async function runMtLane({ api, cfg, lane, row }) {
   const concl = readConclusion(comments);
   if (concl.verdict === "pass") {
     log("结论已出(pass) → 留 Manual Test 等引擎回派+建 PR");
+    // 票仍在 Manual Test:不记 done 会被本 lane 每轮重拾,挡住队列后面的票
+    if (lane.state) markDone(lane.state, { itemId: row.itemId, entryAt: row.entryAt, action: "mt-pass" });
     return;
   }
   if (concl.verdict === "fail") {
