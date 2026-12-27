@@ -1,7 +1,7 @@
 // MIANYANG-42(S7 §2.6):pid 台账 + 判活/重派/限流/停滞侧写。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { emptyState } from "../state.mjs";
@@ -121,6 +121,25 @@ test("MIANYANG-80:sessionCompleted 判嵌套 cwd 目录 JSONL 末条 stop;/toolU
     writeFileSync(file, "\n");
     assert.equal(sessionCompleted("dev-DONE", dir), false, "空文件不判完成");
     assert.equal(sessionCompleted("dev-MISSING", dir), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MIANYANG-81:同 sessionId 多个 JSONL → 取 mtime 最新(旧残缺文件不遮蔽新完成文件)", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "session-newest-"));
+  try {
+    const sub = path.join(dir, "--D--code-yangzhou-wt-663--");
+    mkdirSync(sub);
+    const oldFile = path.join(sub, "2026-12-26T01-45-04-782Z_dev-YPJ-663.jsonl");
+    const newFile = path.join(sub, "2026-12-26T16-23-26-571Z_dev-YPJ-663.jsonl");
+    const toolRes = JSON.stringify({ type: "message", message: { role: "toolResult", content: [] } });
+    const stopLine = JSON.stringify({ type: "message", message: { role: "assistant", stopReason: "stop", content: [] } });
+    writeFileSync(oldFile, `${toolRes}\n`);
+    writeFileSync(newFile, `${stopLine}\n`);
+    utimesSync(oldFile, new Date(1000), new Date(1000));
+    utimesSync(newFile, new Date(2000), new Date(2000));
+    assert.equal(sessionCompleted("dev-YPJ-663", dir), true, "应看较新的 completed 文件");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
