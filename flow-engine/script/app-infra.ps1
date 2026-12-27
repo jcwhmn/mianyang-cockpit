@@ -75,7 +75,8 @@ switch ($Action) {
         }
         Write-Host "== [2/2] docker compose build ($Env) APP_COMMIT=$env:APP_COMMIT APP_BUILT_AT=$env:APP_BUILT_AT" -ForegroundColor Cyan
         Compose build
-        Write-Host "`n镜像就绪:yangzhou-api:local / yangzhou-web:local" -ForegroundColor Green
+        $tag = switch ($Env) { "dev" { "local-dev" } "test" { "local-test" } default { "local" } }  # MIANYANG-72:每 env 独立 tag,与 compose 文件一致
+        Write-Host "`n镜像就绪:yangzhou-api:$tag / yangzhou-web:$tag" -ForegroundColor Green
     }
     "up" {
         Assert-PortsFree
