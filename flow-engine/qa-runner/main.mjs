@@ -286,7 +286,7 @@ export async function runMtLane({ api, cfg, lane, row }) {
     ticket,
     branch: row.branch,
     sha,
-    getVersion: () => fetchVersion(lane.apiUrl), // 必须打 lane 自己的栈:8081/8082;用 tracker(8080)会拿 prod 冒充 dev
+    deps: { getVersion: () => fetchVersion(lane.apiUrl) }, // 必须打 lane 自己的栈:8081/8082;用 tracker(8080)会拿 prod 冒充 dev
   });
   if (!prep.ok) {
     log(`prep 失败:${prep.reason}`);

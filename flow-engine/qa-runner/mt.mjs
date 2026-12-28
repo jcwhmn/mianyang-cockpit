@@ -73,10 +73,12 @@ export async function prepMt({ repoRoot, ticket, branch, sha, stackState = "up",
   const writeEnv = deps.writeEnv ?? writeEnvJson;
   const checkout = deps.checkout ?? checkoutRefDetached;
   const head = deps.head ?? headFullSha;
-  const getVersion = deps.getVersion ?? (async () => null);
+  const getVersion = deps.getVersion;
 
   const st = envState(readEnv(repoRoot), { ticket, sha });
   if (st.reuse) return { ok: true, reused: true, stale: false };
+  // MIANYANG-89:探针没注入 = 接线漏了,不许静默回退 null 伪装成「栈未自证 commit」
+  if (typeof getVersion !== "function") throw new Error("prepMt 缺少 deps.getVersion(栈版本探针未接线)");
 
   // 必须 detach 到交接 sha:分支名会动,sha pin 快照(handoff §3.3)
   const co = await checkout(repoRoot, sha);
