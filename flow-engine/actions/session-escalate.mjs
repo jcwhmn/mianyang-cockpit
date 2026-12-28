@@ -1,4 +1,5 @@
 // MIANYANG-68(G16):respawn 用尽不许静默 —— 一条动作管三件:Slack 告警 + 票面 comment + 进 state.failed。
+import { alertCategory } from "../adapters/notify-slack.mjs";
 import { recordFailure } from "../state.mjs";
 import { runStep } from "./step.mjs";
 
@@ -26,7 +27,7 @@ export async function escalateSession(ctx) {
       }
       if (notifier?.send) {
         try {
-          await notifier.send({ ticket: f.ticket, category: "alert", text, state: ctx.state });
+          await notifier.send({ ticket: f.ticket, category: alertCategory(ctx.cfg, f.substate ?? "session-exhausted"), text, state: ctx.state });
           done.push("slack");
         } catch (e) {
           failed.push(`slack:${e.message ?? e}`);

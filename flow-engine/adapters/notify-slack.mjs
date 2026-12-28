@@ -9,6 +9,7 @@ const CATEGORY_CHANNEL = {
   action: "channelActions",
   flow: "channelActions",
   alert: "channelOps",
+  urgent: "channelOps", // MIANYANG-93:未配 webhookCategories 时退回告警频道,不丢消息
   stats: "channelStats",
 };
 
@@ -109,9 +110,29 @@ export function createNotifier(cfg, deps = {}) {
     return { ts: null, channel: null, via: "webhook" };
   }
 
+  const webhookCategories = new Set(notifyCfg.webhookCategories ?? []);
+
+  async function postWebhook(text) {
+    const url = loadWebhook();
+    if (!url) throw new Error("notify-slack: 未配 notify.webhookFile(webhookCategories 需要它)");
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res && res.ok === false) throw new Error(`Slack webhook HTTP ${res.status ?? "?"}`);
+    return { ts: null, channel: null, via: "webhook" };
+  }
+
   async function send({ ticket = null, category = "flow", text = "", state = null, dryRun = false } = {}) {
     if (dryRun) return { ok: true, ts: null, channel: null, via: "dry", category };
     if (!text) throw new Error("notify-slack: 缺 text");
+    // MIANYANG-93:按类目选出口 —— 配在 webhookCategories 里的走私信(必须处理的告警),其余走 bot 频道
+    if (webhookCategories.has(category)) {
+      const r = await postWebhook(text);
+      return { ok: true, ...r, category };
+    }
     const channel = channelFor(category);
     if (category === "alert" || category === "stats" || !ticket) {
       const r = await postWithFallback(channel, text, null);
@@ -188,4 +209,19 @@ export function createStubNotifier() {
     },
   };
   return stubApi;
+}
+
+// MIANYANG-93:必须处理的告警(走私信 urgent)与例行告警(留频道 alert)分开 —— 判据按 substate,不按 P 级
+export const DEFAULT_URGENT_SUBSTATES = [
+  "action-stuck",
+  "action-failed",
+  "qa-stalled",
+  "session-lost",
+  "session-exhausted",
+  "zero-tickets",
+];
+
+export function alertCategory(cfg, substate) {
+  const list = cfg?.notify?.urgentSubstates ?? DEFAULT_URGENT_SUBSTATES;
+  return list.includes(String(substate ?? "")) ? "urgent" : "alert";
 }
