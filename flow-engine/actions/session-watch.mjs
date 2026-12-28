@@ -104,6 +104,7 @@ export function watchSessions({
   stallMinutes = DEFAULT_STALL_MINUTES,
   maxRespawns = DEFAULT_MAX_RESPAWNS,
   delivered = null,
+  wakeEnded = null,
   mutate = true,
 }) {
   const out = [];
@@ -118,9 +119,10 @@ export function watchSessions({
       : checkLockOwner({ pid: s.pid, startedAtMs, script: "" });
     const base = { ticket: s.ticket, action: s.action ?? "wake-dev" };
     if (!r.alive) {
-      // MIANYANG-88:唤醒会话不进重派 —— 它只是通知补发(下轮通知还在就再唤),而旧码重派时 notify-wake
+      // MIANYANG-88/90:通知批唤醒会话不重派 —— 结束回调 main 回队/出队;旧码重派时 notify-wake
       // 拿 key.slice(0,8) 当会话名,respawn: 被截成同一个 wake-respawn: → 自激(gen 冲到 19)
       if (s.stage === "notify-wake") {
+        if (wakeEnded) wakeEnded(sid, s, { completed: completed(sid) });
         if (mutate) delete sessions[sid];
         continue;
       }

@@ -8,7 +8,7 @@ import { checkLockOwner, pidAlive, readLockInfo } from "./pidlock.mjs";
 import { withStateLock } from "./filelock.mjs";
 import { judge, judgeDeclaredActions } from "./judge.mjs";
 import { decorate, validatePolicy } from "./policy.mjs";
-import { closeChainKey, isDone, loadState, notifyWakeKey, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
+import { closeChainKey, isDone, loadState, saveState, specKey, appendCycleLog, trackActivity } from "./state.mjs";
 import { executeActions, pollAskReceipts, executeApprovedAsks, unimplementedActions } from "./actions/index.mjs";
 import { planWakeFindings } from "./actions/wake-dev.mjs";
 import { DEFAULT_MAX_RESPAWNS, DEFAULT_STALL_MINUTES, watchSessions } from "./actions/session-watch.mjs";
@@ -20,6 +20,7 @@ import { createAgent } from "./adapters/agent-pi.mjs";
 import { createNotifier } from "./adapters/notify-slack.mjs";
 import { createToastNotifier } from "./adapters/notify-toast.mjs";
 import { consumeSignals } from "./signals.mjs";
+import { ingestNotifications, markNotifySeen, normalizeNotifyQueue, planNotifyWakeFinding, reconcileWakeExit } from "./notify-queue.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CONFIG = path.join(HERE, "project.yangzhou.yaml");
@@ -461,20 +462,41 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
   const snapshot = await buildSnapshot({ cfg, ...adapters, opts, now, state: st });
   // MIANYANG-53(S11):活动信号 + streak + 失败告警标记(就地更新 st,末尾统一落盘)
   const snapshotNow = { ...snapshot, alerts: trackActivity(st, snapshot, now) };
-  // MIANYANG-77:首启基线(原 wake-watcher 防洪水)—— 存量未读全标 done 不唤醒,只对基线后的新通知产 finding
-  // 基线标记与「当期有没有未读」无关:否则部署后第一条真通知会被当成存量吞掉
-  if (!st.flags?.notifyBaseline) {
-    st.flags ??= {};
-    st.flags.notifyBaseline = true;
-    st.actions ??= {};
-    let n = 0;
-    for (const x of snapshotNow.notifications ?? []) {
-      if (x.read || x.notificationId == null) continue;
-      st.actions[notifyWakeKey(x.notificationId)] ??= { state: "done", note: "baseline", at: now };
-      n++;
+  // MIANYANG-90:通知队列化 —— 首启基线(存量不进队列)→ 未读入队+票态回推+信号识别+标读;dry-run 零副作用
+  st.notifyQueue = normalizeNotifyQueue(st.notifyQueue);
+  if (!opts.dryRun) {
+    if (!st.flags?.notifyBaseline) {
+      st.flags ??= {};
+      st.flags.notifyBaseline = true;
+      let n = 0;
+      for (const x of snapshotNow.notifications ?? []) {
+        if (x.read || x.notificationId == null) continue;
+        markNotifySeen(st.notifyQueue, x.notificationId, now);
+        n++;
+      }
+      saveState(stateFile, st); // 先落 seen 再标读(入队即标读同口径)
+      log(`[notify] 首启基线:${n} 条存量未读不进队列(只记 seen 并标读)`);
     }
-    snapshotNow.notifications = [];
-    log(`[notify] 首启基线:${n} 条存量未读标记 done,不唤醒`);
+    try {
+      const res = await ingestNotifications({
+        queue: st.notifyQueue,
+        notifications: snapshotNow.notifications ?? [],
+        tracker: adapters?.tracker,
+        currentStatus: async (n) => {
+          const hit = (snapshotNow.tickets ?? []).find((t) => t.itemId === n.itemId || t.number === n.number);
+          return hit?.status ?? null;
+        },
+        now,
+        log,
+        save: () => saveState(stateFile, st),
+      });
+      if (res.added || res.merged || res.duplicates) {
+        log(`[notify] 队列:新增 ${res.added} 合并 ${res.merged} 重复 ${res.duplicates} 标读 ${res.markedRead}${res.overflow ? ` 超限 ${res.overflow}` : ""}`);
+      }
+    } catch (e) {
+      log(`[warn] 通知入队失败(不阻断本轮):${e.message ?? e}`);
+    }
+    snapshotNow.notifications = []; // 通知已交队列,judge 不再逐条消费
   }
   // MIANYANG-41:收尾链完成度巡检 —— Done+MERGED 票缺步时 judge 补发 close-chain finding(不依赖 branch/worktree 残留)
   const doneName = snapshot.stages?.done ?? "Done";
@@ -523,14 +545,28 @@ async function runRoundUnlocked({ cfg, adapters, opts = {}, now = Date.now(), lo
     stallMinutes: cfg.agent?.stallMinutes ?? DEFAULT_STALL_MINUTES,
     maxRespawns: cfg.agent?.maxRespawns ?? DEFAULT_MAX_RESPAWNS,
     delivered,
+    wakeEnded: (sid, _s, { completed } = {}) => {
+      if (opts.dryRun) return;
+      const r = reconcileWakeExit(st.notifyQueue, { sessionId: sid, completed: Boolean(completed) });
+      if (r.action === "requeued") log(`[notify] 唤醒会话 ${sid} 异常死亡:${r.count} 项回队`);
+      else if (r.action === "dequeued") log(`[notify] 唤醒会话 ${sid} 正常收尾:${r.count} 项出队`);
+    },
     mutate: !opts.dryRun,
   });
+  // MIANYANG-90:批唤醒 —— 队列有 pending、无活在跑的 wake 会话、maxSessions 有余量 → 一轮最多 1 条
+  const notifyFinding = planNotifyWakeFinding({
+    queue: st.notifyQueue,
+    sessions: st.sessions,
+    maxSessions: cfg.agent?.maxSessions ?? 2,
+  });
+  const notifyFindings = notifyFinding ? decorate([notifyFinding], cfg.policy) : [];
   const woke = capWakeFindings(
     [
       // MIANYANG-65:信号驱动的 next 优先 —— 同票有 signal wake 时丢弃 judge 自动 spec-draft,防双起会话
       ...findings.filter((f) => !(f.action === "wake-dev" && wakeFindings.some((w) => w.fromNext && w.ticket === f.ticket))),
       ...wakeFindings,
       ...watchFindings,
+      ...notifyFindings,
     ],
     cfg.agent?.maxSessions ?? 2,
   );

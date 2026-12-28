@@ -16,7 +16,6 @@ import {
   mtHumanNoticeKey,
   mtNoticeKey,
   mtRebackKey,
-  notifyWakeKey,
   qaRunKey,
   dispatchKey,
   reworkKey,
@@ -547,7 +546,6 @@ export function judge(snapshot) {
     wipLimit: snapshot.wipLimit ?? null,
     closeStepsDone: snapshot.closeStepsDone ?? null,
     mtEnv: snapshot.mtEnv ?? null, // MIANYANG-45:dev 环境版本比对
-    notifications: snapshot.notifications ?? null, // MIANYANG-77:未读通知唤醒
     wipCount,
     tickets,
     now,
@@ -555,16 +553,6 @@ export function judge(snapshot) {
   const out = [];
   for (const t of tickets) out.push(...judgeTicket(t, ctx));
   out.push(...judgeGlobal(snapshot, ctx));
-  // MIANYANG-77:未读通知 → 唤醒(原 wake-watcher 唯一独有能力并入);幂等键 notificationId,重复执行由 state.actions 拦
-  for (const n of snapshot.notifications ?? []) {
-    if (n.read || n.notificationId == null) continue;
-    const summary = `${n.number ?? ""} ${n.kind ?? ""}${n.oldValue != null || n.newValue != null ? ` ${n.oldValue ?? ""}→${n.newValue ?? ""}` : ""}`.replace(/\s+/g, " ").trim().slice(0, 200);
-    out.push(finding({
-      scope: "global", ticket: null, substate: "notify-wake", priority: "P2", owner: "boss",
-      action: "notify-wake", key: notifyWakeKey(n.notificationId),
-      detail: `未读通知:${summary}`, revert: "无需回退(纯唤醒,重发无副作用)",
-    }));
-  }
   out.sort((a, b) => {
     const pa = PRIORITIES[a.priority] ?? 9;
     const pb = PRIORITIES[b.priority] ?? 9;
