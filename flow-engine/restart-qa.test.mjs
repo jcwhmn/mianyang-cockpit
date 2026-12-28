@@ -26,7 +26,7 @@ function setup({ lockPid = null, spawnImpl = null } = {}) {
     policy: { auto: ["restart-qa", "qa-run"], ask: [], never: [] },
   };
   if (lockPid !== null) {
-    writeFileSync(path.join(runsDir, "qa-runner.lock"), JSON.stringify({ pid: lockPid }));
+    writeFileSync(path.join(runsDir, "worker.lock"), JSON.stringify({ pid: lockPid }));
   }
   const spawns = [];
   const alerts = [];

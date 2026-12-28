@@ -81,14 +81,19 @@ test("A2:vcs-github 解析 checks/PR/worktree 与 exec 注入", async () => {
 test("A3:runner-qa 读 index.jsonl + 锁判活 + 心跳 idle 计数", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "runner-qa-"));
   writeFileSync(path.join(dir, "index.jsonl"), JSON.stringify({ ticket: "YPJ-1", run: "r1", verdict: "create-pr" }) + "\n");
-  writeFileSync(path.join(dir, "qa-runner.lock"), JSON.stringify({ pid: process.pid }));
-  writeFileSync(path.join(dir, "qa-runner.log"), "[qa] idle poll…\n[qa] idle poll…\n");
+  writeFileSync(path.join(dir, "worker.lock"), JSON.stringify({ pid: process.pid }));
+  writeFileSync(path.join(dir, "heartbeat.log"), "[qa] idle poll…\n[qa] idle poll…\n");
   const runner = createRunner({ automation: { runsDir: dir, supervise: { staleMinutes: 30, idleMarker: "idle poll" } } });
   const s = await runner.snapshot(Date.now());
   assert.equal(s.lockAlive, true);
   assert.equal(s.idleCount, 2);
   assert.equal(s.latestByTicket["YPJ-1"].verdict, "create-pr");
   assert.equal(s.stale, false);
+  // MIANYANG-92:lane 锁(qa-runner.lock)只在跑 lane 时存在,空闲时不能当存活信号
+  const dir2 = mkdtempSync(path.join(tmpdir(), "runner-qa2-"));
+  writeFileSync(path.join(dir2, "qa-runner.lock"), JSON.stringify({ pid: process.pid }));
+  const s2 = await createRunner({ automation: { runsDir: dir2, supervise: { staleMinutes: 30 } } }).snapshot(Date.now());
+  assert.equal(s2.lockAlive, false, "只有 lane 锁 → 未在跑(空闲≠活着)");
 });
 
 test("A4:agent-pi 命令构造 + spawn 注入;notify-slack stub", async () => {

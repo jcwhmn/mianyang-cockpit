@@ -5,6 +5,7 @@ import { openSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { runStep } from "./step.mjs";
 import { pidAlive, readLockPid } from "../pidlock.mjs";
+import { workerLockPath } from "../adapters/runner-qa.mjs";
 
 export async function restartQa(ctx) {
   const cfg = ctx.cfg ?? {};
@@ -12,7 +13,9 @@ export async function restartQa(ctx) {
   const runsDir = automation.runsDir ?? "";
   const qaScript = automation.qaScript ?? "";
   const qaCwd = automation.qaCwd ?? cfg.automation?.boss?.cwd ?? process.cwd();
-  const lockFile = path.join(runsDir, "qa-runner.lock");
+  // MIANYANG-92:判活与 qa-runner 自己的单实例锁对齐 worker.lock(qa-runner.lock 只是跑 lane 期间的锁,
+  // 空闲时不存在 —— 旧码据此每小时误判「已死」并拉起一个立刻拒绝双开退出的新进程,刷屏「QA 自愈」)
+  const lockFile = workerLockPath(cfg);
   const finding = ctx.finding ?? {};
   let pid = null;
   try {
