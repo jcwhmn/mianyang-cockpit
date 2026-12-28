@@ -114,6 +114,19 @@ export function policyLineOf(configPath, action) {
   return null;
 }
 
+/** MIANYANG-91:票号必须以完整 token 出现(YPJ-6 不得吞掉 YPJ-658);票面 gitRefs 的 PR 引用优先。 */
+function prRefPointsAt(pr, item) {
+  return (item?.gitRefs ?? []).some(
+    (g) => String(g?.kind ?? "") === "pr" && String(g?.ref ?? "").replace(/^#/, "") === String(pr?.number ?? ""),
+  );
+}
+function prTokenMatches(pr, item) {
+  const num = String(item?.number ?? "");
+  if (!num) return false;
+  const re = new RegExp(`(^|[^A-Za-z0-9-])${num.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9A-Za-z])`);
+  return re.test(String(pr?.headRefName ?? "")) || re.test(String(pr?.title ?? ""));
+}
+
 export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now = Date.now(), state = null }) {
   const warnings = [];
   const stages = cfg.stages ?? {};
@@ -169,7 +182,9 @@ export async function buildSnapshot({ cfg, tracker, vcs, runner, opts = {}, now 
     for (const t of boardNonDone) addTarget(t);
     for (const p of prs) {
       if (p.state !== "MERGED") continue;
-      const matched = all.find((i) => String(p.headRefName ?? "").includes(i.number) || String(p.title ?? "").includes(i.number));
+      // MIANYANG-91:原先 String(...).includes(i.number) 让 "feat/YPJ-658-dev" 命中 YPJ-6,
+      // 真正的 YPJ-658/663/664 永久不进快照 → 收尾第 5 步从不补跑,失败键永久卡死。
+      const matched = all.find((i) => prRefPointsAt(p, i)) ?? all.find((i) => prTokenMatches(p, i));
       if (!matched) continue;
       const branch = p.headRefName ?? null;
       const residual = remoteSet.has(branch) || worktreeResidualFor(worktrees, matched.number, branch);
