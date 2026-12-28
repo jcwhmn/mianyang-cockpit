@@ -1,11 +1,12 @@
 // MIANYANG-66:restart-qa / qa-run —— lock 判活、清 stale、spawn 注入、幂等、失败落 state.failed。
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { restartQa } from "./actions/restart-qa.mjs";
 import { qaRun } from "./actions/qa-run.mjs";
+import { createRunner } from "./adapters/runner-qa.mjs";
 import { emptyState, isDone } from "./state.mjs";
 
 const NOW = Date.parse("2026-12-25T10:00:00Z");
@@ -26,7 +27,7 @@ function setup({ lockPid = null, spawnImpl = null } = {}) {
     policy: { auto: ["restart-qa", "qa-run"], ask: [], never: [] },
   };
   if (lockPid !== null) {
-    writeFileSync(path.join(runsDir, "qa-runner.lock"), JSON.stringify({ pid: lockPid }));
+    writeFileSync(path.join(runsDir, "worker.lock"), JSON.stringify({ pid: lockPid }));
   }
   const spawns = [];
   const alerts = [];
@@ -67,6 +68,10 @@ test("RQ1:lock 死(无锁文件)→ spawn 注入被调用一次,windowsHide/deta
 test("RQ2:lock 活(pid=当前进程)→ 不 spawn,skipped lock-alive", async () => {
   const t = setup({ lockPid: process.pid });
   try {
+    // MIANYANG-92:判活读的就是 worker.lock 本身,不是 ctx.snapshot 注入值
+    const snap = await createRunner(t.cfg).snapshot(NOW);
+    assert.equal(snap.lockPid, process.pid);
+    assert.equal(snap.lockAlive, true);
     const res = await restartQa(t.ctx);
     assert.equal(res.status, "skipped");
     assert.equal(res.reason, "lock-alive");
@@ -103,6 +108,32 @@ test("RQ4:qa-run —— Runner 活 → skipped;Runner 死 → 转交 restart-qa 
   } finally { dead.cleanup(); }
 });
 
+test("RQ6:worker.lock 内 pid 已死 → snapshot 判死、restart-qa 清锁并拉起,一条自愈消息", async () => {
+  const t = setup({ lockPid: 999_999 });
+  try {
+    const lockFile = path.join(t.cfg.automation.runsDir, "worker.lock");
+    const snap = await createRunner(t.cfg).snapshot(NOW);
+    assert.equal(snap.lockPid, 999_999);
+    assert.equal(snap.lockAlive, false);
+    const res = await restartQa(t.ctx);
+    assert.equal(res.status, "done");
+    assert.equal(t.spawns.length, 1);
+    assert.equal(t.alerts.filter((m) => /QA 自愈/.test(m.text)).length, 1);
+    assert.equal(existsSync(lockFile), false, "死锁被清掉,不残留误导下一轮");
+  } finally { t.cleanup(); }
+});
+test("RQ7:只有 lane 锁 qa-runner.lock(pid 活)→ 仍判死(空闲 ≠ 活着),显式断言", async () => {
+  const t = setup({});
+  try {
+    writeFileSync(path.join(t.cfg.automation.runsDir, "qa-runner.lock"), JSON.stringify({ pid: process.pid }));
+    const snap = await createRunner(t.cfg).snapshot(NOW);
+    assert.equal(snap.lockPid, 0, "lane 锁不是存活信号");
+    assert.equal(snap.lockAlive, false);
+    const res = await restartQa(t.ctx);
+    assert.equal(res.status, "done");
+    assert.equal(t.spawns.length, 1);
+  } finally { t.cleanup(); }
+});
 test("RQ5:幂等 —— 同一 finding key 第二次执行走 runStep already-done,不再 spawn", async () => {
   const t = setup({});
   try {
