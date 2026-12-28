@@ -46,3 +46,27 @@ test("77-exec:执行一次后同键复跑 cached,不重复 spawn", async () => {
   assert.ok(r2.cached, "同键第二轮必须 cached 不重跑");
   assert.equal(spawns.length, 1, "不重复 spawn");
 });
+
+test("88-exec:已有活着的唤醒会话 → 不 spawn 第二个(单飞);唤醒语里不许写「取票开工」", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flow-notify88-"));
+  const state = emptyState();
+  state.sessions = { "wake-live": { pid: process.pid, stage: "notify-wake", ticket: null, action: "notify-wake" } };
+  const spawns = [];
+  const ctx = () => ({
+    state, log: () => {}, dryRun: false, now: Date.now(),
+    ledgerFile: path.join(dir, "ledger.jsonl"), saveState: () => {},
+    adapters: { agent: { spawnSession: async (o) => { spawns.push(o); return { pid: 123 }; } } },
+    cfg: { vcs: { repoRoot: "D:/r" }, agent: {} },
+    finding: { key: "notify-wake:uuid-2", action: "notify-wake", detail: "未读通知:YPJ-9 comment" },
+  });
+  const r = await notifyWake(ctx());
+  assert.equal(r.status, "skipped", "活着就 skip(不记 done,下轮再看)");
+  assert.equal(spawns.length, 0);
+
+  state.sessions = {}; // 没有活会话 → 正常起
+  const r2 = await notifyWake(ctx());
+  assert.equal(r2.status, "done");
+  assert.equal(spawns.length, 1);
+  assert.doesNotMatch(spawns[0].prompt, /或取票开工/, "唤醒会话不许被授权开工");
+  assert.match(spawns[0].prompt, /不要自己实现票/, "要写明实现归 dev 会话");
+});

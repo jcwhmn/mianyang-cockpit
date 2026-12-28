@@ -212,3 +212,27 @@ test("68-升级:两路外呼全挂 → 动作失败落 state.failed(下轮重试
   assert.ok(e.state.failed[finding.key], "失败键在 state.failed");
   assert.equal(e.state.actions[finding.key]?.state, undefined, "不许记 done");
 });
+// —— MIANYANG-88:重派阶段判据要看「未提交实现」,不能只看 commit ——
+test("88-judge:分支无实现 commit 但盘点出未提交改动 → session-lost stage=impl(不再误判 spec-draft)", () => {
+  const dirty = wipTicket({
+    spec: { round: 1, approved: true, hasSpecCommit: true, hasImplCommit: false },
+    uncommitted: 15,
+  });
+  const f = judge(base([dirty])).find((x) => x.substate === "session-lost");
+  assert.ok(f, "必须判出 session-lost");
+  assert.equal(f.stage, "impl", "盘上有实现就必须按 impl 重派");
+  assert.match(f.detail, /15 个未提交改动/);
+
+  const clean = wipTicket({
+    spec: { round: 1, approved: true, hasSpecCommit: true, hasImplCommit: false },
+    uncommitted: 0,
+  });
+  assert.equal(judge(base([clean])).find((x) => x.substate === "session-lost")?.stage, "spec-draft", "真空白票仍走 spec-draft");
+});
+
+test("88-cap:notify-wake 同受并发上限(旧码只限 wake-dev → 一轮可起 N 个唤醒会话)", () => {
+  const list = [1, 2, 3, 4, 5].map((i) => ({ action: "notify-wake", key: `notify-wake:n${i}` }));
+  const r = capWakeFindings(list, 2);
+  assert.equal(r.list.length, 2, "唤醒会话也计入 maxSessions");
+  assert.equal(r.dropped.length, 3);
+});
