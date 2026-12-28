@@ -1,3 +1,22 @@
+# 现场记录 · 2026-12-29 01:12 (+0800) 老大(wake-batch-9)
+
+- **已现场止暴(本回合唯一硬动作)**:01:07 先停 boss 守护(`supervise --name boss`, pid 30484)再停引擎(`main.mjs`, pid 49612)。止暴后 90s+ 无新 spawn(此前约 80s 一批),`state.json` 冻结在 01:07:22,`actions.jsonl` 末条 = `notify-wake spawned wake-batch-12 @17:07:01Z`。qa-runner 守护(pid 19748)未动。
+- 止暴前补齐的实锤:batch-1..12 通知数 46→…→594(+50/轮);`boss.out.log` 逐批「唤醒会话 wake-batch-N 异常死亡:N 项回队」;直接探针 `checkLockOwner({pid:95876, startedAtMs:"17:05:49.030Z"})` → `{"alive":false,"reason":"mismatch","detail":"startedAt"}`,而 `queryProcess(95876).createdAtMs` = 17:06:01.886Z(差 **12.9s** > 5s 容差)= 判死机制实锤。
+- 重复票处置:`MIANYANG-94`(本回合误立的同根票)已 `move Done --reason duplicate`,证据指向 **MIANYANG-95**。
+- **重启归人**:修 95 后再启 boss 守护 + 引擎。注意 queue.inflight 仍是 batch-12 的 594 条,重启后首轮会再 spawn 一次(不修口径的话仍会立刻判死)。# 现场记录 · 2026-12-29 17:15 (+0800) 老大(wake)
+
+- 本回合扫描 0 待处理:MIANYANG-93 已被并行会话合并(#105 → 13391c4),票 Done。
+- 我这边对 93 做过的独立复核(合并前,wt-93):`flow-engine node --test` 355 pass / 0 fail;`main.mjs --dry-run --once` 正常(exit 0,无告警);obsidian `flow-engine-S5-slack-cards.md` §出口路由 已写。
+- 遗留物(未动):①`D:/code/mianyang-wt-93` 目录仍在但已无 `.git`(worktree 记录已摘,目录是孤儿快照),删除属数据删除、留待统筹/人决定;②`wake-batch-12`(pid 44176/98800,01:07:22 起)16h 未退出,CPU 时间冻结 78s/4656s = 卡在 IO 而非空转,不占单飞闸(期间其它 wake 会话正常起落),未杀。
+- 通知队列未读 50(扫描自报),engine 日志无红;提案 BDOC-18/19/20 待人拍板。
+- 与旧记录冲突:`- MIANYANG-93:wt-93 有活体 dev…` 已失效(该 dev 会话已死,由并行会话完成收口)。
+
+---
+
+- 未做:不动代码(归 dev);不杀在途 wake 会话(怕掐断收尾);未 commit `D:/code/yangzhou` 工作区未提交改动(`AGENTS.md` 用户规则 + 台账 A203/A204 + `AGENTS.pdf` 删除),留给写手收口。
+
+---
+
 # 现场记录 · 2026-12-29 01:10 (+0800) 老大(wake-batch 系列)
 
 - **活体事故:批唤醒自激**。引擎 00:52 重启后(含 #100/#102/#104)仍每 80s 起一个 `wake-batch-N`,01:03/01:04/01:06/01:07 四个同时活着;日志连发「唤醒会话 wake-batch-N 异常死亡:N 项回队」,队列 444→494→544→594 只涨不消。
