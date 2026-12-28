@@ -73,6 +73,8 @@ export function createTracker(cfg, deps = {}) {
     getItem: (itemId) => request("GET", `/api/items/${itemId}`),
     listComments: (itemId) => request("GET", `/api/items/${itemId}/comments`),
     listActivity: (itemId) => request("GET", `/api/items/${itemId}/activity`),
+    /** MIANYANG-90:入队即标读(语义=已送达引擎;投递由引擎队列负责)。 */
+    markNotificationRead: (notificationId) => request("PUT", `/api/notifications/${encodeURIComponent(notificationId)}/read`),
     project: () => request("GET", `/api/projects/${projectKey}`),
     async setStatusByName(itemId, statusName) {
       const statusItemId = await statusIdByName(statusName);

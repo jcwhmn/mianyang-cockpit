@@ -8,6 +8,7 @@ export function emptyState() {
   return {
     version: 1, actions: {}, airborne: {}, failed: {}, threads: {}, signals: {}, counters: {}, asks: {},
     seenStatus: {}, seenPrs: {}, streaks: {}, alertedFailed: {}, sessions: {}, stallAlerted: {},
+    notifyQueue: { items: [], inflight: null, seq: 0, seen: {} }, // MIANYANG-90
   };
 }
 
@@ -26,6 +27,12 @@ function normalizeState(raw) {
     asks: raw.asks ?? {},
     sessions: raw.sessions ?? {},
     stallAlerted: raw.stallAlerted ?? {},
+    notifyQueue: {
+      items: Array.isArray(raw.notifyQueue?.items) ? raw.notifyQueue.items : [],
+      inflight: raw.notifyQueue?.inflight ?? null,
+      seq: Number.isFinite(Number(raw.notifyQueue?.seq)) ? Number(raw.notifyQueue.seq) : 0,
+      seen: raw.notifyQueue?.seen && typeof raw.notifyQueue.seen === "object" ? raw.notifyQueue.seen : {},
+    },
   };
 }
 
