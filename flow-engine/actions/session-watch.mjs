@@ -10,13 +10,13 @@ export const DEFAULT_STALL_MINUTES = 30;
 const REPENDING_WINDOW_MS = 60 * 60_000; // 重派挂着超过 1h 视为卡死,允许再发
 
 /** spawn 成功后登记/换代;gen+1;respawns 按 sessionId 累计(限流看总数,防 kill 循环风暴)。 */
-export function recordSession(state, { sessionId, pid, ticket, stage, cwd = null, action, now = Date.now() }) {
+export function recordSession(state, { sessionId, pid, ticket, stage, cwd = null, action, now = Date.now(), startedAtMs = 0 }) {
   if (!Number.isInteger(pid) || pid <= 0) return false; // 没起来的不进台账(MIANYANG-37 同口径)
   state.sessions ??= {};
   const prev = state.sessions[sessionId];
   state.sessions[sessionId] = {
     pid,
-    startedAt: new Date(now).toISOString(),
+    startedAt: new Date(Number(startedAtMs) > 0 ? Number(startedAtMs) : now).toISOString(),
     ticket,
     stage,
     action,

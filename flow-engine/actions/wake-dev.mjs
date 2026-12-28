@@ -142,7 +142,7 @@ export async function wakeDev(ctx) {
         const pid = r?.pid;
         if (!pid) throw new Error(`${sessionId} spawn 未返回 pid`); // MIANYANG-37:「没起来」不许记 done
         // MIANYANG-42:pid 台账(S7 §2.6),供 session-watch 每轮判活/重派
-        recordSession(ctx.state, { sessionId, pid, ticket: ticket.number, stage, cwd, action: "wake-dev" });
+        recordSession(ctx.state, { sessionId, pid, ticket: ticket.number, stage, cwd, action: "wake-dev", startedAtMs: r?.startedAtMs ?? 0 });
         return {
           result: `spawned ${sessionId} ${stage} pid=${pid}`,
           revert: `结束 ${sessionId} 会话(pid=${pid})`,

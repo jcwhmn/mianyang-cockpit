@@ -40,7 +40,7 @@ export async function notifyWake(ctx) {
       queue.seq = seq;
       // MIANYANG-95:台账 startedAt 必须是真实 spawn 时刻(本轮 cycle 开始时间能比 spawn 早 20s,
       // 超过 session-watch 的 5s 身份容差 → 活会话被判 dead → 通知整批回队 + 每分钟重起,自激)
-      recordSession(ctx.state, { sessionId, pid, ticket: f.ticket ?? null, stage: "notify-wake", cwd, action: "notify-wake", now: Date.now() });
+      recordSession(ctx.state, { sessionId, pid, ticket: f.ticket ?? null, stage: "notify-wake", cwd, action: "notify-wake", now: Date.now(), startedAtMs: r?.startedAtMs ?? 0 });
       return {
         result: `spawned ${sessionId} pid=${pid}:${pending.length} 项通知`,
         revert: `结束 ${sessionId} 会话(pid=${pid})`,

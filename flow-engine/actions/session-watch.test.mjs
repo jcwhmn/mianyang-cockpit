@@ -27,6 +27,14 @@ test("recordSession:首次登记 gen=0;换代 gen+1、respawns 累计、pending 
   assert.equal(s.pid, ALIVE.pid);
 });
 
+test("recordSession:startedAt 用 spawn 探到的进程创建时间(引擎时钟落后时不误判死亡)", () => {
+  const st = emptyState();
+  recordSession(st, { sessionId: "wake-b", pid: ALIVE.pid, ticket: null, stage: "notify-wake", action: "notify-wake", now: 1000, startedAtMs: 25_000 });
+  assert.equal(st.sessions["wake-b"].startedAt, new Date(25_000).toISOString());
+  recordSession(st, { sessionId: "wake-c", pid: ALIVE.pid, ticket: null, stage: "notify-wake", action: "notify-wake", now: 1000 });
+  assert.equal(st.sessions["wake-c"].startedAt, new Date(1000).toISOString(), "探不到创建时间时回退引擎时钟");
+});
+
 test("死亡会话 → 重派 finding(带接着做别重写);重复扫描不重发(pending 拦住)", () => {
   const st = emptyState();
   recordSession(st, { sessionId: "dev-A", pid: DEAD.pid, ticket: "MIANYANG-1", stage: "impl", action: "wake-dev" });

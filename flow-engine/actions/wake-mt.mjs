@@ -64,6 +64,7 @@ export async function wakeMt(ctx) {
       recordSession(ctx.state, {
         sessionId, pid: Number(pid), ticket: ticket.number, stage, cwd,
         action: finding.action ?? "mt-prep-request",
+        startedAtMs: r?.startedAtMs ?? 0,
       });
       return {
         result: `spawned ${sessionId} ${stage} pid=${pid}`,

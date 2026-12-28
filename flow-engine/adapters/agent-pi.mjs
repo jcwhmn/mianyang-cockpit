@@ -1,5 +1,6 @@
 // MIANYANG-23(spec flow-engine-S3-skeleton.md §6):agent-pi 适配器(骨架:构造命令 + 可注入 spawn)。
 import { spawn } from "node:child_process";
+import { processStartedAt } from "../pidlock.mjs";
 
 export function buildAgentCommand(cfg, { sessionId, prompt, cwd } = {}) {
   const args = ["--print", "--session-id", sessionId, prompt ?? ""];
@@ -35,8 +36,11 @@ export function createAgent(cfg, deps = {}) {
         windowsHide: true,
       });
       const pid = await awaitPid(child);
+      // 台账 startedAt 必须是进程实际创建时间:引擎「本轮 now」比 spawn 早几十秒(spawn 在轮末),
+      // 拿 now 记会让 session-watch 的 ±5s 身份校验每轮把活会话判死 → 通知批无限回队重起(MIANYANG-93)。
+      const startedAtMs = processStartedAt(pid);
       child.unref?.();
-      return { pid, command: cmd };
+      return { pid, command: cmd, startedAtMs };
     },
   };
 }

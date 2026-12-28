@@ -73,6 +73,15 @@ export function queryProcess(pid) {
   return { pid: Number(j.pid), createdAtMs, commandLine: j.commandLine || "" };
 }
 
+/** 进程实际创建时间(ms);探测失败/无此进程=0(调用方回退到引擎时钟)。 */
+export function processStartedAt(pid) {
+  try {
+    return queryProcess(pid)?.createdAtMs ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const normPath = (p) => String(p || "").replace(/\\/g, "/").toLowerCase();
 
 /** 判活 = pid 存在 ∧ 启动时间(±5s) ∧ 命令行匹配;lock 可传文件或 readLockInfo 的结果。 */
