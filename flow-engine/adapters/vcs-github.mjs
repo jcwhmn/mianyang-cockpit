@@ -165,7 +165,18 @@ export function createVcs(cfg, deps = {}) {
     },
     async worktreeRemove(path) {
       if (!repoRoot) throw new Error("worktreeRemove: 缺 vcs.repoRoot");
-      return exec("git", ["-C", repoRoot, "worktree", "remove", path]);
+      const rm = (force) =>
+        exec("git", ["-C", repoRoot, "worktree", "remove", ...(force ? ["--force"] : []), path]);
+      try {
+        return await rm(false);
+      } catch (e) {
+        // MIANYANG-91:worktree 里只剩未跟踪文件(Windows 的 NUL 之类)时 git 会拒删,导致 Done 票残留 + 失败键永久卡死。
+        // 只在「未跟踪文件」这一种情况允许 --force;有已跟踪改动就先如实报错,不吞开发未提交的活。
+        const st = await exec("git", ["-C", path, "status", "--porcelain"]).catch(() => null);
+        const lines = String(st?.stdout ?? "").split(/\r?\n/).filter((l) => l.trim());
+        if (!lines.length || lines.some((l) => !l.startsWith("??"))) throw e;
+        return rm(true);
+      }
     },
     async worktreePrune() {
       if (!repoRoot) return null;

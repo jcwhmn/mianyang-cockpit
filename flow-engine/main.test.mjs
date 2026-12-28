@@ -260,3 +260,73 @@ test("MIANYANG-47:withRoundTimeout 超时打标,不触发 unhandled rejection", 
   assert.equal(await withRoundTimeout(Promise.resolve("ok"), 1_000), "ok");
   assert.equal(await withRoundTimeout(Promise.resolve("ok"), 0), "ok");
 });
+
+// MIANYANG-91:PR↔票匹配必须按完整票号 token(YPJ-6 不得吞掉 YPJ-658),票面 gitRefs 的 PR 引用优先
+test("91:merged PR 只匹配完整票号 token;带 PR gitRefs 的票优先命中", async () => {
+  const cfg = {
+    project: "YPJ",
+    stages: { todo: "To Do", wip: "In Progress", verify: "QA", manual: "Manual Test", review: "In Review", done: "Done" },
+    limits: { staleDays: 3, failedAttemptsStuck: 3 },
+    agent: { maxSessions: 2 },
+    policy: { auto: ["close-chain"], ask: [], never: ["merge-pr"] },
+  };
+  const items = [
+    { itemId: "i6", number: "YPJ-6", title: "V16 体验上浮", status: "Done", gitRefs: [] },
+    { itemId: "i658", number: "YPJ-658", title: "提名线", status: "Done", gitRefs: [] },
+    { itemId: "i9", number: "YPJ-9", title: "带 PR 引用", status: "Done", gitRefs: [{ kind: "pr", ref: "632" }] },
+  ];
+  const prs = [
+    { number: 630, state: "MERGED", headRefName: "feat/YPJ-658-dev", title: "YPJ-658: 提名线", headSha: "a" },
+    { number: 632, state: "MERGED", headRefName: "some-branch", title: "无票号标题", headSha: "b" },
+  ];
+  const worktrees = [
+    { path: "D:/code/yangzhou-wt-658", branch: "feat/YPJ-658-dev" },
+    { path: "D:/code/yangzhou-wt-6", branch: null },
+    { path: "D:/code/yangzhou-wt-9", branch: "some-branch" },
+  ];
+  const adapters = {
+    tracker: {
+      listTickets: async () => items,
+      listSprints: async () => [],
+      getItem: async (id) => items.find((i) => i.itemId === id),
+      listComments: async () => [],
+      listActivity: async () => [],
+    },
+    vcs: {
+      listPrs: async () => prs,
+      listWorktrees: async () => worktrees,
+      listRemoteBranches: async () => [],
+      branchFiles: async () => [],
+    },
+    runner: { snapshot: async () => ({ lockAlive: true, lastActivityMs: NOW, idleCount: 0, latestByTicket: {} }) },
+  };
+  const snap = await buildSnapshot({ cfg, ...adapters, opts: {}, now: NOW });
+  const nums = snap.tickets.map((t) => t.number);
+  assert.ok(nums.includes("YPJ-658"), "feat/YPJ-658-dev + 残留 worktree 必须匹配到 YPJ-658(收尾第 5 步才补得起来)");
+  assert.ok(!nums.includes("YPJ-6"), "YPJ-6 不得被 feat/YPJ-658-dev 吃掉");
+  assert.ok(nums.includes("YPJ-9"), "票面 gitRefs pr=632 优先命中,标题/分支不必含票号");
+  });
+
+// MIANYANG-91:worktree 只剩未跟踪文件时 --force 一次;有已跟踪改动则如实报错
+test("91:worktreeRemove 只对未跟踪文件兜底 --force,已跟踪改动不吞", async () => {
+  const calls = [];
+  const make = (porcelain) => createVcs(
+    { vcs: { repo: "o/r", repoRoot: "D:/repo" } },
+    {
+      exec: async (cmd, args) => {
+        calls.push(args);
+        const isStatus = args.includes("status");
+        const isRemove = args.includes("remove");
+        if (isRemove && !args.includes("--force")) throw new Error("fatal: contains modified or untracked files, use --force");
+        if (isStatus) return { stdout: porcelain };
+        return { stdout: "" };
+      },
+    },
+  );
+  await make("?? NUL\n").worktreeRemove("D:/wt-1");
+  assert.ok(calls.some((a) => a.includes("remove") && a.includes("--force")), "未跟踪文件 → 重试 --force");
+
+  calls.length = 0;
+  await assert.rejects(() => make(" M src/a.kt\n?? NUL\n").worktreeRemove("D:/wt-2"), /--force/);
+  assert.ok(!calls.some((a) => a.includes("remove") && a.includes("--force")), "有已跟踪改动 → 不 --force");
+});
