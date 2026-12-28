@@ -68,6 +68,10 @@ test("RQ1:lock 死(无锁文件)→ spawn 注入被调用一次,windowsHide/deta
 test("RQ2:lock 活(pid=当前进程)→ 不 spawn,skipped lock-alive", async () => {
   const t = setup({ lockPid: process.pid });
   try {
+    // MIANYANG-92:判活读的就是 worker.lock 本身,不是 ctx.snapshot 注入值
+    const snap = await createRunner(t.cfg).snapshot(NOW);
+    assert.equal(snap.lockPid, process.pid);
+    assert.equal(snap.lockAlive, true);
     const res = await restartQa(t.ctx);
     assert.equal(res.status, "skipped");
     assert.equal(res.reason, "lock-alive");
