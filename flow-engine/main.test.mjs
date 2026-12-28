@@ -335,3 +335,37 @@ test("91:worktreeRemove 只对未跟踪文件兜底 --force,已跟踪改动不�
   await assert.rejects(() => make(" M src/a.kt\n?? NUL\n").worktreeRemove("D:/wt-2"), /--force/);
   assert.ok(!calls.some((a) => a.includes("remove") && a.includes("--force")), "有已跟踪改动 → 不 --force");
 });
+
+// MIANYANG-93:出口路由 —— 必须处理的告警走 webhook(私信),例行告警留频道
+test("93:webhookCategories 命中 → 只打 webhook;未命中 → 只打 bot 频道;未配则 urgent 退回 channelOps", async () => {
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ ok: true, ts: "1.1" }) };
+  };
+  const mk = (notify) => createNotifier(
+    { notify: { channelOps: "C_OPS", ...notify } },
+    { tokens: { botToken: "xoxb-test" }, fetch: fakeFetch, readFile: () => "https://hooks.slack.test/abc" },
+  );
+  const routed = mk({ webhookCategories: ["urgent"], webhookFile: "D:/x" });
+  const u = await routed.send({ category: "urgent", text: "x" });
+  assert.equal(u.via, "webhook");
+  assert.deepEqual(calls, ["https://hooks.slack.test/abc"], "urgent 只打 webhook,不调 slack.com");
+  calls.length = 0;
+  const a = await routed.send({ category: "alert", text: "y" });
+  assert.equal(a.via, "slack");
+  assert.equal(calls[0], "https://slack.com/api/chat.postMessage", "例行告警只打 bot 频道");
+
+  calls.length = 0;
+  const plain = mk({});
+  const p = await plain.send({ category: "urgent", text: "z" });
+  assert.equal(p.via, "slack", "未配 webhookCategories 时 urgent 退回 channelOps");
+});
+
+test("93:alertCategory 按 substate 分档(可配覆盖)", async () => {
+  const { alertCategory, DEFAULT_URGENT_SUBSTATES } = await import("./adapters/notify-slack.mjs");
+  for (const s of DEFAULT_URGENT_SUBSTATES) assert.equal(alertCategory({}, s), "urgent", `${s} 必须走私信`);
+  assert.equal(alertCategory({}, "degraded"), "alert");
+  assert.equal(alertCategory({}, "pipeline-idle"), "alert");
+  assert.equal(alertCategory({ notify: { urgentSubstates: ["degraded"] } }, "degraded"), "urgent", "配置可覆盖默认清单");
+});

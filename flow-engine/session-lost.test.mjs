@@ -127,7 +127,7 @@ test("68-守卫:主 checkout 不在 main → wake-dev 拒绝 spawn + 发一条 a
   assert.equal(e.calls.spawn.length, 0, "不许 spawn");
   assert.equal(e.calls.slack.length, 1);
   assert.match(e.calls.slack[0].text, /feat\/别的票/);
-  assert.equal(e.calls.slack[0].category, "alert");
+  assert.equal(e.calls.slack[0].category, "alert", "守卫拒绝是例行告知,不走私信");
 
   const d = await dispatchTicket(
     { cfg: e.cfg, adapters: e.adapters, state: e.state, now: NOW, log: () => {}, saveState: () => {}, ledgerFile: path.join(e.dir, "a.jsonl") },
@@ -188,7 +188,7 @@ test("68-升级:session-escalate 三件齐(Slack + 票面 comment + state.failed
   const r1 = await escalateSession(ctx);
   assert.equal(r1.status, "done");
   assert.equal(e.calls.slack.length, 1);
-  assert.equal(e.calls.slack[0].category, "alert");
+  assert.equal(e.calls.slack[0].category, "urgent", "MIANYANG-93:会话升级属必须处理 → 走私信");
   assert.equal(e.calls.comment.length, 1);
   assert.match(e.calls.comment[0].body, /需人介入/);
   assert.ok(e.state.failed[`escalate:${finding.key}`], "要进 state.failed 让人看得见");

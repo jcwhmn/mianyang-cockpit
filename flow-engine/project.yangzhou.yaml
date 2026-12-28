@@ -67,7 +67,9 @@ notify:
   channelActions: C0CV5FYCL1M          # 需人动作(顶层 + thread) #yangzhou-flow
   channelOps: C0CV5FYCL1M              # 异常告警
   channelStats: C0CV5FYCL1M            # 日报
-  webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向
+  webhookFile: D:/data/mianyang/slack-webhook.txt   # 兜底单向(实测落在私信)
+  webhookCategories: [urgent]                       # MIANYANG-93:必须处理的告警走私信;例行警报走 channelOps
+  # urgentSubstates: [action-stuck, action-failed, qa-stalled, session-lost, session-exhausted, zero-tickets]  # 可覆盖默认清单
   inbound:                              # MIANYANG-58:入站呼叫
     channel: C0CV5FYCL1M                # 轮询此频道的 @bot 消息(与 actions 同频)
     whitelist: ["U024Y79MR0U"]           # actions 频道唯一人类发言者(老大,消息 @ 自己实测);users.list 缺 scope 拉不了全表
